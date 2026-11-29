@@ -289,6 +289,16 @@ else
   note "  --   orphan check skipped (wmctrl missing)"
 fi
 
+# 5b. static documentation checks --------------------------------------------
+# The docs are part of the product: a renamed command or a dead citation is a
+# defect a reader hits. These run without a display, so they always run.
+if [ -f "$ROOT/scripts/doc-check.py" ]; then
+  check "docs links, commands and tables" "python3 \"$ROOT/scripts/doc-check.py\""
+fi
+if [ -f "$ROOT/scripts/api-reference.py" ]; then
+  check "API reference matches the source" "python3 \"$ROOT/scripts/api-reference.py\" --check"
+fi
+
 # 6. optional regression suite ----------------------------------------------
 if [ "$E2E" -eq 1 ]; then
   HEAD="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
