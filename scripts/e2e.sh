@@ -46,10 +46,25 @@ x_alive() {
   if command -v xset >/dev/null; then timeout 3 xset -display "$DISP" q >/dev/null 2>&1; return $?; fi
   return 0
 }
+# Measured 2026-11-29 (j88100323): the retry launched 2 s after a passing run found :99 still
+# held by its dying Xvfb and exited 2 here, which the completion ledger read as a product
+# failure. The display is a sandbox detail, not an input: when the caller did not pin one, take
+# the next free number instead of failing the suite for a reason that is not about pergola.
 if [ -z "${PERGOLA_E2E_KEEP:-}" ] && x_alive; then
-  echo "e2e: display $DISP is already in use (a KEPT sandbox?) — clean /tmp/pergola-e2e.*" >&2
-  echo "     or run with PERGOLA_TEST_DISPLAY=:9x" >&2
-  exit 2
+  if [ -n "${PERGOLA_TEST_DISPLAY:-}" ]; then
+    echo "e2e: display $DISP is already in use (a KEPT sandbox? or another run in flight) —" >&2
+    echo "     clean /tmp/pergola-e2e.*, or let it pick: unset PERGOLA_TEST_DISPLAY" >&2
+    exit 2
+  fi
+  for n in 98 97 96 95; do
+    DISP=":$n"
+    if ! x_alive; then break; fi
+    DISP=""
+  done
+  [ -n "$DISP" ] || {
+    echo "e2e: displays :99-:95 are all in use — clean /tmp/pergola-e2e.*" >&2
+    exit 2
+  }
 fi
 W=1600
 H=900
