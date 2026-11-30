@@ -94,8 +94,9 @@ Requirements: Rust (1.75+), an X11 session, `rofi` (or `zenity`/`yad`/`dmenu`) o
 for the action palette, `xdotool`/`wmctrl` only for the optional test script. No root, no daemon privileges, no Accessibility-style
 permission prompt. `install.sh` installs `pergola` and `pergola-health` into
 `~/.local/bin`, writes `~/.config/pergola/config.json` (only if absent), and
-adds a systemd user unit plus an XDG autostart entry so the daemon starts with
-your session. It also adds **Pergola Actions** to the desktop's application menu
+adds one launcher so the daemon starts with your session: the systemd user unit
+when your session has a user manager, the XDG autostart entry otherwise. It also
+adds **Pergola Actions** to the desktop's application menu
 as a visible way to open the action palette. `./install.sh --no-start` skips the start.
 
 On Arch there is also a `PKGBUILD` in

@@ -128,7 +128,7 @@ export PERGOLA_NOTIFY="$TMP/notify.sh"
 export PERGOLA_NOTIFY_LOG="$TMP/notify.log"
 say "pergola e2e: $BIN"
 say "sandbox: Xvfb $DISP ${W}x${H} + $WM + 3 xterms"
-Xvfb "$DISP" -screen 0 "${W}x${H}x24" >"$TMP/xvfb.log" 2>&1 & PIDS+=($!)
+Xvfb "$DISP" -screen 0 "${W}x${H}x24" >"$TMP/xvfb.log" 2>&1 & XVFB_PID=$!; PIDS+=("$XVFB_PID")
 sleep 1
 "${WM_CMD[@]}" >"$TMP/wm.log" 2>&1 & PIDS+=($!)
 sleep 2
@@ -2116,6 +2116,68 @@ else
 fi
 kill "$NEW_TAG_PID" 2>/dev/null || true
 sleep 0.4
+
+say
+say "19. a lost display is a failure, and a stray daemon is replaced"
+# INC-110 (bug #629): the daemon used to print "X connection lost" and exit 0, so
+# a unit with Restart=on-failure read a dead display as a clean shutdown and left
+# the desktop unmanaged; and a daemon left on the socket from an earlier session
+# made the unit refuse with "already running" (34 restarts, then start-limit-hit).
+# Every assertion below is a process fact: pids that must be gone, exit codes.
+P status >/dev/null 2>&1 || fail "the daemon is not up before the failure checks"
+
+# (a) A client that goes away is not the daemon's business. A pager or a bar
+# dying mid-stream must not end the daemon that owns every window.
+"$BIN" --socket "$SOCK" subscribe >/dev/null 2>&1 & SUBPID=$!
+PIDS+=("$SUBPID")
+sleep 0.5
+kill -9 "$SUBPID" 2>/dev/null || true
+sleep 0.6
+if P status >/dev/null 2>&1; then
+  ok "the daemon survives a subscriber that disconnects"
+else
+  bad "a subscriber disconnect took the daemon with it"
+fi
+
+# (b) `daemon --replace` is the unit's half of one-daemon-per-display: a daemon
+# left on the socket is asked to stop over its own protocol (so it saves the
+# layout and returns parked windows), then the new one binds. A plain start
+# still refuses — that is asserted at the top of this script.
+OLD=$(pgrep -f -- "pergola --socket $SOCK daemon" | head -1)
+[ -n "$OLD" ] || fail "could not find the daemon that owns $SOCK"
+"$BIN" --socket "$SOCK" daemon --replace >"$TMP/daemon-replace.log" 2>&1 & NEWDPID=$!
+PIDS+=("$NEWDPID")
+# Wait for the old pid to go, not for the socket to answer: the retiring daemon
+# still accepts on its listener while it saves the layout and unparks windows,
+# so `status` answering says nothing about which daemon answered.
+for _ in $(seq 1 60); do kill -0 "$OLD" 2>/dev/null || break; sleep 0.1; done
+if P status >/dev/null 2>&1 && ! kill -0 "$OLD" 2>/dev/null; then
+  ok "daemon --replace retires the daemon that owned the socket"
+else
+  bad "daemon --replace did not take over: status=$(P status 2>&1 | head -1); old pid $OLD $(kill -0 "$OLD" 2>/dev/null && echo alive || echo gone); $(cat "$TMP/daemon-replace.log")"
+fi
+
+# (c) With the display gone, the daemon must exit nonzero: a clean exit means
+# "asked to stop", and only a failure is restarted.
+kill -9 "$XVFB_PID" 2>/dev/null || true
+for _ in $(seq 1 100); do kill -0 "$NEWDPID" 2>/dev/null || break; sleep 0.05; done
+if kill -0 "$NEWDPID" 2>/dev/null; then
+  bad "the daemon is still running after the X server died"
+  kill -9 "$NEWDPID" 2>/dev/null || true
+else
+  wait "$NEWDPID"
+  RC=$?
+  if [ "$RC" -ne 0 ]; then
+    ok "a lost display exits nonzero (rc=$RC), so the unit restarts"
+  else
+    bad "a lost display exited 0: Restart=on-failure would leave the desktop unmanaged"
+  fi
+fi
+if [ -S "$SOCK" ]; then
+  bad "the dead daemon left its socket behind"
+else
+  ok "the dead daemon removed its socket"
+fi
 
 say
 printf 'e2e: %d passed, %d failed (wm=%s)\n' "$PASS" "$FAIL" "$WM"

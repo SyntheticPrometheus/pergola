@@ -39,11 +39,18 @@ cd pergola
    upgrade never overwrites your settings.
 4. Renders `systemd/pergola.service` with the real binary path and the display
    the install ran on, writes it to `~/.config/systemd/user/`, then
-   `systemctl --user enable pergola.service`.
-5. Renders `autostart/pergola.desktop` and a separate **Pergola Actions** entry
-   for the desktop's application menu. The latter opens the action palette.
-6. Starts the daemon and prints `pergola status` — unless `--no-start` is given
-   or a daemon already answers on the socket.
+   `systemctl --user enable pergola.service`. The unit runs
+   `pergola daemon --replace`, so a daemon left on the socket by an earlier
+   session is retired instead of blocking the unit.
+5. Installs **one launcher**, never two: when the session has a systemd user
+   manager the unit owns the daemon and any `autostart/pergola.desktop` from an
+   earlier install is removed; otherwise the autostart entry is the launcher.
+   Two launchers race for one socket and the loser survives as an orphan. A
+   separate **Pergola Actions** entry goes into the desktop's application menu;
+   it opens the action palette, not a daemon.
+6. Starts the daemon through the unit (or the autostart entry's path when there
+   is no user manager) and prints `pergola status` — unless `--no-start` is
+   given or a daemon already answers on the socket.
 
 Options: `./install.sh --no-start`, `PREFIX=…`, `BINDIR=…`.
 

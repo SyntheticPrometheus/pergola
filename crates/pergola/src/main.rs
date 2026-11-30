@@ -46,7 +46,7 @@ fn main() -> ExitCode {
     };
 
     let result: Result<()> = match command.as_str() {
-        "daemon" => run_daemon(&socket),
+        "daemon" => run_daemon(&socket, rest.iter().any(|a| a == "--replace")),
         "doctor" => doctor(),
         "palette" => {
             if rest.iter().any(|a| a == "--list") {
@@ -101,9 +101,19 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_daemon(socket: &PathBuf) -> Result<()> {
+fn run_daemon(socket: &PathBuf, replace: bool) -> Result<()> {
+    // The CLI sets SIGPIPE back to SIG_DFL so `pergola config | head` dies
+    // quietly with it. A daemon must not: one write to a client that closed or
+    // to a vanished X server then kills the process with signal 13, mid-cleanup
+    // — the socket is left behind, nothing is journalled, and `systemd` sees
+    // rc 141 instead of a reason (measured on X death in the e2e). As a daemon a
+    // broken pipe is an `EPIPE` to handle, not a signal.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
     let mut daemon = daemon::Daemon::new()?;
-    daemon.run(socket)
+    daemon.run(socket, replace)
 }
 
 /// Stream the daemon's event records to stdout, one JSON object per line, until
@@ -514,6 +524,7 @@ fn print_help() {
 
 USAGE
   pergola daemon                 run the layout daemon (one per display)
+  pergola daemon --replace       stop a daemon left on this socket, then run
   pergola <command> [args]       talk to the running daemon
 
 CAMERA

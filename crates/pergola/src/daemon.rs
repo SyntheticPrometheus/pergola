@@ -2623,7 +2623,7 @@ impl Daemon {
 
     // MARK: event loop
 
-    pub fn run(&mut self, socket: &std::path::Path) -> Result<()> {
+    pub fn run(&mut self, socket: &std::path::Path, replace: bool) -> Result<()> {
         self.socket_path = socket.to_path_buf();
         let socket = socket.to_path_buf();
         if socket.exists() {
@@ -2631,8 +2631,38 @@ impl Daemon {
             // belongs to a live daemon: refuse instead of unlinking it, which
             // would leave the first daemon running but unreachable.
             if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
-                anyhow::bail!(
-                    "a pergola daemon is already running on {} (one per display)",
+                if !replace {
+                    anyhow::bail!(
+                        "a pergola daemon is already running on {} (one per display)",
+                        socket.display()
+                    );
+                }
+                // `--replace` is the unit's path: a daemon left over from an
+                // earlier session (an orphan, ppid 1) owns the socket, and the
+                // unit cannot start while it does. Ask it to stop through its
+                // own protocol, so it returns the windows it parks and writes
+                // its layout out — a `kill` would skip both. It must be gone
+                // before we bind: two daemons on one display fight over grabs.
+                let asked = crate::ipc::call(&socket, &["stop".to_string()]);
+                if let Err(e) = &asked {
+                    eprintln!("pergola: replace: could not ask the old daemon to stop: {e:#}");
+                }
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+                while std::time::Instant::now() < deadline {
+                    let live = std::os::unix::net::UnixStream::connect(&socket).is_ok();
+                    if !live && !socket.exists() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+                    anyhow::bail!(
+                        "a pergola daemon is already running on {} and did not stop within 3 s",
+                        socket.display()
+                    );
+                }
+                eprintln!(
+                    "pergola: replaced the daemon that owned {}",
                     socket.display()
                 );
             }
@@ -2693,6 +2723,11 @@ impl Daemon {
         let mut last_reconcile = Instant::now();
         let mut committed: Option<EventSig> = None;
         let mut focus_deadline: Option<Instant> = None;
+        // The display going away is not a stop request: it is the daemon losing
+        // the thing it serves. Exiting 0 here made `Restart=on-failure` treat a
+        // dead X connection as a clean shutdown and leave the desktop unmanaged
+        // (INC-110: "reconcile: Connection reset by peer" then a silent exit).
+        let mut x_lost: Option<String> = None;
         while self.running {
             // One committed snapshot per loop pass: every mutation inside the
             // pass (reconcile, a request, a drag settling) is diffed against
@@ -2761,6 +2796,7 @@ impl Daemon {
                 Ok(None) => {}
                 Err(e) => {
                     eprintln!("pergola: X connection lost: {e}");
+                    x_lost = Some(e.to_string());
                     break;
                 }
             }
@@ -2808,6 +2844,11 @@ impl Daemon {
         let _ = self.x.overlay_hide();
         let _ = self.save();
         let _ = std::fs::remove_file(&socket);
+        if let Some(e) = x_lost {
+            // Nonzero so the unit restarts: the daemon did not do what it was
+            // asked to do, it was cut off. A `stop` request still exits 0.
+            anyhow::bail!("lost the X display: {e}");
+        }
         Ok(())
     }
 }

@@ -284,10 +284,19 @@ unknown name or a bad parameter is a parse error.
 ## Lifecycle and events
 
 ### `daemon` / `stop`
-`pergola daemon` — no args. Runs the layout daemon in the foreground, one per
-display; it never takes `SubstructureRedirect`, so it runs inside the desktop's
-window manager. `pergola stop` — no args. Asks the daemon to exit; windows stay
-where they are and a systemd user unit or `pergola daemon` restarts it.
+`pergola daemon` runs the layout daemon in the foreground, one per display; it
+never takes `SubstructureRedirect`, so it runs inside the desktop's window
+manager. A second daemon on a socket that still answers is refused — never
+unlinked, which would leave the first one running and unreachable.
+`pergola daemon --replace` instead asks the daemon that owns the socket to stop
+over its own protocol (it saves the layout and returns the windows it parked),
+waits up to 3 s, and then binds; that is the flag the systemd unit uses, so a
+daemon left over from an earlier session cannot block the unit. `pergola stop` —
+no args. Asks the daemon to exit; windows stay where they are and a systemd user
+unit or `pergola daemon` restarts it. Exit codes are part of the contract: `0` is
+"asked to stop", nonzero is "died" — a lost X display prints
+`X connection lost` and exits nonzero so `Restart=on-failure` retries it, and the
+socket is removed either way.
 
 ### `subscribe`
 `pergola subscribe` — no args. Streams the daemon's events as JSON lines — layout,

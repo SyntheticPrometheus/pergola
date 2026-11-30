@@ -76,6 +76,25 @@ All notable changes to Pergola. Format follows the versioning rules in
 
 ### Fixed
 
+* **A lost display is a failure, and an orphan daemon no longer blocks the unit.**
+  The daemon printed `X connection lost` and returned `Ok`, so it exited 0 — a
+  clean shutdown by definition — and the unit's `Restart=on-failure` never
+  retried it; a write to the vanishing X server could also kill it with SIGPIPE
+  mid-cleanup, leaving the socket behind and no reason in the journal. The
+  daemon now ignores SIGPIPE (the CLI keeps the default), exits nonzero on a
+  lost display, and still exits 0 on `stop`. `pergola daemon --replace` is the
+  unit's half of one-daemon-per-display: a daemon left on the socket from an
+  earlier session is asked to stop over its own protocol, so it saves the layout
+  and returns the windows it parked, and only then does the new one bind — a
+  plain start still refuses a live socket rather than unlinking it. `install.sh`
+  installs one launcher instead of two: the systemd user unit when the session
+  has a user manager, the XDG autostart entry otherwise, and a previously
+  installed entry is removed, because the two-launcher race is what produced the
+  orphan (bug #629, INC-110). The `--start` path starts the unit instead of a
+  `setsid` copy, and `pi-agenda`'s weekly e2e row now asserts all four: a dead
+  subscriber is survived, `--replace` retires the old pid, a killed X server
+  exits nonzero and removes its socket.
+
 * **A divider released where it started no longer costs an Undo.** The drag took
   its snapshot on press, so a press on a divider pushed an entry for a layout that
   never changed and replaced the one the person wanted back. The snapshot is now

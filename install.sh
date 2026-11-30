@@ -48,22 +48,39 @@ fi
 # systemd user unit (used by desktops that start graphical-session.target)
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$UNIT_DIR"
+# One launcher per socket. A session with a systemd user manager gets the unit;
+# anything else gets the XDG autostart entry. Installing both races two daemons
+# for one socket, and the loser survives as an orphan that the unit can neither
+# reach nor start over (INC-110, bug #629).
+HAVE_USER_SYSTEMD=0
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  HAVE_USER_SYSTEMD=1
+fi
 # The unit cannot inherit DISPLAY from the desktop session, so bake the display
 # this install runs on, not a hard-coded :0 (re-run install.sh after changing it).
 sed -e "s|%h/.local/bin/pergola|$BINDIR/pergola|" \
     -e "s|Environment=DISPLAY=:0|Environment=DISPLAY=${DISPLAY:-:0}|" \
   "$ROOT/systemd/pergola.service" >"$UNIT_DIR/pergola.service"
-if command -v systemctl >/dev/null; then
+if [ "$HAVE_USER_SYSTEMD" -eq 1 ]; then
   systemctl --user daemon-reload 2>/dev/null || true
   systemctl --user enable pergola.service 2>/dev/null || true
 fi
 
-# XDG autostart entry: what XFCE, GNOME on X11, KDE, LXQt, MATE use
+# XDG autostart entry: what XFCE, GNOME on X11, KDE, LXQt, MATE use — the
+# fallback launcher when the unit cannot run. A previously installed entry is
+# removed once the unit owns the daemon.
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
 mkdir -p "$AUTOSTART"
-sed "s|%h/.local/bin/pergola|$BINDIR/pergola|" \
-  "$ROOT/autostart/pergola.desktop" >"$AUTOSTART/pergola.desktop"
-echo "autostart entry: $AUTOSTART/pergola.desktop"
+if [ "$HAVE_USER_SYSTEMD" -eq 1 ]; then
+  if [ -e "$AUTOSTART/pergola.desktop" ]; then
+    rm -f "$AUTOSTART/pergola.desktop"
+    echo "autostart entry removed: the systemd unit is the launcher"
+  fi
+else
+  sed "s|%h/.local/bin/pergola|$BINDIR/pergola|" \
+    "$ROOT/autostart/pergola.desktop" >"$AUTOSTART/pergola.desktop"
+  echo "autostart entry: $AUTOSTART/pergola.desktop"
+fi
 
 # A normal launcher entry makes the existing action palette findable through
 # the desktop's application menu. It does not start another daemon.
@@ -74,7 +91,14 @@ sed "s|%h/.local/bin/pergola|$BINDIR/pergola|g" \
 echo "action launcher: $APPS/pergola-actions.desktop"
 
 if [ "$START" -eq 1 ]; then
-  if "$BINDIR/pergola" status >/dev/null 2>&1; then
+  if [ "$HAVE_USER_SYSTEMD" -eq 1 ]; then
+    # Restart, not start: `daemon --replace` retires a daemon left on the
+    # socket, so this also repairs a box where the two launchers already raced.
+    echo "starting the daemon (systemd user unit)…"
+    systemctl --user restart pergola.service 2>/dev/null || true
+    sleep 1
+    "$BINDIR/pergola" status || true
+  elif "$BINDIR/pergola" status >/dev/null 2>&1; then
     echo "daemon already running"
   else
     echo "starting the daemon…"
