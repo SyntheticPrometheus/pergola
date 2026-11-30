@@ -19,11 +19,11 @@ delivered as-is as a documentation artifact.
 
 A verb is what the user types. The client either handles it in-process or
 forwards it to the daemon over the Unix socket (`crates/pergola/src/main.rs:92`, then
-`crates/pergola/src/main.rs:138`).
+`crates/pergola/src/main.rs:148`).
 
 | verb | dispatches to | source |
 |---|---|---|
-| `pergola daemon` | `run_daemon(&socket)` | `crates/pergola/src/main.rs:49` |
+| `pergola daemon` | `run_daemon(&socket, rest.iter().any(|a| a == "--replace"))` | `crates/pergola/src/main.rs:49` |
 | `pergola doctor` | `doctor()` | `crates/pergola/src/main.rs:50` |
 | `pergola palette` | `inline block` | `crates/pergola/src/main.rs:51` |
 | `pergola palette-run` | `palette::run(&socket)` | `crates/pergola/src/main.rs:73` |
