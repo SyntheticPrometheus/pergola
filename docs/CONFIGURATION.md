@@ -15,6 +15,7 @@ Every key, at its default. Valid JSON as printed; copy it and edit.
   "gap": 6.0,
   "minimum_share": 0.05,
   "auto_dock": "off",
+  "auto_tile": "off",
   "overlay": false,
   "dim": 0.4,
   "desktop_share": 0.0,
@@ -55,6 +56,7 @@ was used instead of a persisted one. Layer 2 is what survives a restart.
 | `gap` | number | `6.0` | 0 to 400 px | reload | `pergola settings gap 12` |
 | `minimum_share` | number | `0.05` | >0 and ≤0.5 | reload | `pergola settings minimum_share 0.1` |
 | `auto_dock` | string | `"off"` | `off`, `new`, `all` | restart/start for new windows | `pergola settings auto_dock new` |
+| `auto_tile` | string | `"off"` | `off`, `new`, `all` | immediately | `pergola auto-tile all` |
 | `overlay` | boolean | `false` | `true`/`false` | restart | `pergola settings overlay true` |
 | `dim` | number | `0.4` | 0 to 0.9; needs a compositor | restart | `pergola settings dim 0.6` |
 | `desktop_share` | number | `0.0` | ≥0 and <1 | reload | `pergola settings desktop_share 0.15` |
@@ -79,6 +81,17 @@ both a gap drag and `pergola ratio`: `ratio 0.02` under a 0.05 minimum applies
 `new` docks windows that appear after the daemon started; `all` also adopts the
 windows already on screen. The old `true`/`false` still parses (`true` = `all`).
 The `new`/`all` split is measured from daemon start, so a restart resets it.
+
+`auto_tile` makes the screen keep itself tiled. `off` leaves every layout to
+you (docking and floating are then the only things that put a window in the
+tree). `new` re-arranges *every* window — a balanced split with equal shares —
+when one opens, so a new window never arrives floating on top of the others.
+`all` also re-arranges when a window closes, so the shares stay even instead of
+only the hole collapsing. It is not `auto_dock`: docking inserts one window
+beside the focused tile, auto-tiling rebuilds the layout. The same three words
+and the same old `true`/`false` apply, and `Ctrl+Alt+Shift+A` toggles it. Unlike
+the session-only commands, `pergola auto-tile` writes the key to this file, so a
+toggle survives a restart.
 
 `overlay` draws split lines in the gaps and a frame around the viewport, plus a
 dim layer when a compositor can render it. `dim` is that layer's strength, 0 to
@@ -174,6 +187,17 @@ JSON on its own; merge the keys you want.
   "overlay": true,
   "dim": 0.5,
   "desktop_share": 0.0
+}
+```
+
+### Always tiled
+
+```json
+{
+  "gap": 6.0,
+  "auto_tile": "all",
+  "auto_dock": "off",
+  "overlay": false
 }
 ```
 

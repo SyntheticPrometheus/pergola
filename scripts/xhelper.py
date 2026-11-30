@@ -8,6 +8,10 @@
   xhelper hints               count root children carrying _PERGOLA_HINT
   xhelper bars                geometry of root children carrying _PERGOLA_OVERLAY
                               (one "x,y w,h" line per divider, in creation order)
+  xhelper minwin W H [S]      map a window that cannot be drawn narrower than W
+                              or shorter than H, print its id, hold it for S
+                              seconds, so the tiler's minimum-size arithmetic can
+                              be measured against a real client
 
 Why this exists: the overlay's dim layer is only honest when a compositor owns
 the `_NET_WM_CM_S<screen>` selection — that is how xfwm4, picom, kwin and mutter
@@ -86,6 +90,30 @@ def _lib():
     ]
     lib.XSync.restype = ctypes.c_int
     lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.XCreateSimpleWindow.restype = WINDOW
+    lib.XCreateSimpleWindow.argtypes = [
+        ctypes.c_void_p,
+        WINDOW,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_ulong,
+        ctypes.c_ulong,
+    ]
+    lib.XStoreName.argtypes = [ctypes.c_void_p, WINDOW, ctypes.c_char_p]
+    lib.XMapWindow.argtypes = [ctypes.c_void_p, WINDOW]
+    lib.XChangeProperty.argtypes = [
+        ctypes.c_void_p,
+        WINDOW,
+        ATOM,
+        ATOM,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.c_int,
+    ]
     lib.XFree.restype = ctypes.c_int
     lib.XFree.argtypes = [ctypes.c_void_p]
     return lib
@@ -151,6 +179,37 @@ def _geometry(lib, dpy, win):
     return x.value, y.value, w.value, h.value
 
 
+def _minimum_window(lib, dpy, root, width, height):
+    """A mapped window whose WM_NORMAL_HINTS say it cannot go below `width` x
+    `height`.
+
+    The property is written directly rather than through `XSetWMNormalHints`,
+    because the wire form (18 CARD32s, ICCCM 4.1.2.3) is the part Pergola
+    reads while the C struct's layout is a libX11 implementation detail.
+    """
+    win = lib.XCreateSimpleWindow(dpy, root, 40, 40, width, height, 1, 0, 0xFFFFFF)
+    if not win:
+        sys.exit("xhelper: XCreateSimpleWindow failed")
+    PMinSize, PBaseSize, PWinGravity = 1 << 4, 1 << 8, 1 << 9
+    hints = (ctypes.c_ulong * 18)(
+        PMinSize | PBaseSize | PWinGravity,
+        0, 0, 0, 0,                      # the pad fields (x/y/width/height)
+        width, height,                   # min_width, min_height
+        0, 0,                            # max_width, max_height
+        0, 0,                            # width_inc, height_inc
+        0, 0, 0, 0,                      # the aspect ratios
+        width, height,                   # base_width, base_height
+        1,                                # NorthWest
+    )
+    hints_atom = lib.XInternAtom(dpy, b"WM_NORMAL_HINTS", 0)
+    size_hints = lib.XInternAtom(dpy, b"WM_SIZE_HINTS", 0)
+    lib.XChangeProperty(dpy, win, hints_atom, size_hints, 32, 0, hints, 18)
+    lib.XStoreName(dpy, win, b"pergola-e2e-minwin")
+    lib.XMapWindow(dpy, win)
+    lib.XSync(dpy, 0)
+    return win
+
+
 def main(argv):
     if not argv:
         sys.exit(__doc__)
@@ -182,6 +241,17 @@ def main(argv):
         # is how the e2e proves a hint appeared and left nothing behind.
         atom = lib.XInternAtom(dpy, b"_PERGOLA_HINT", 0)
         print(sum(1 for w in _children(lib, dpy, root) if _has_prop(lib, dpy, w, atom)))
+    elif cmd == "minwin":
+        if len(argv) < 3:
+            sys.exit("xhelper: usage: xhelper minwin W H [seconds]")
+        width, height = int(argv[1]), int(argv[2])
+        seconds = float(argv[3]) if len(argv) > 3 else 3600.0
+        win = _minimum_window(lib, dpy, root, width, height)
+        print("0x%08x" % win, flush=True)
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            time.sleep(0.1)
+            lib.XSync(dpy, 0)
     elif cmd == "bars":
         # The overlay's split lines are real windows, so the line width is a
         # server fact, not a daemon claim: a 4 px fallback line measures 4.

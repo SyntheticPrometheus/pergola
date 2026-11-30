@@ -80,8 +80,22 @@ window. Focus unchanged. Undoable. Result: `floated <panel>`.
 ### `arrange`
 `pergola arrange` — no args. Rebuilds the whole document — every panel in the tree
 plus every floating window — into a balanced fractal tree and empties the floating
-layer. Empty document: `nothing to arrange`. Focus unchanged. Undoable. Result:
-`arranged N panels (depth N)`.
+layer. No tile is laid out smaller than the window in it can be drawn (the
+`WM_NORMAL_HINTS` minimum plus its decorations): a tile narrower than that is one
+the WM grows the window out of, so the window would cover its neighbour or hang
+past the screen edge. When the tiles' minimums cannot all fit, the shares decide
+and the WM clamps. Empty document: `nothing to arrange`. Focus unchanged.
+Undoable. Result: `arranged N panels (depth N)`.
+
+### `auto-tile [off|new|all|toggle]`
+`pergola auto-tile` reports the mode; `pergola auto-tile toggle` switches between
+`off` and `all`. `new` re-arranges the whole document whenever a window opens;
+`all` also whenever one closes. It writes the `auto_tile` key to `config.json`
+first (so the choice survives a restart) and, when it turns on, arranges once at
+that moment so the change is visible. `on`/`true`/`everything` mean `all`;
+`off`/`false`/`never` mean `off`. Errors: `usage: pergola auto-tile
+[off|new|all|toggle]`. Bound to `Ctrl+Alt+Shift+a`. Result: `auto-tile all —
+arranged N panels (depth N)` or `auto-tile off`.
 
 ### `float-all`
 `pergola float-all` — no args. Moves every window in the whole document to the
@@ -291,6 +305,7 @@ and compatibility note. Running `pergola` with no arguments prints the help.
 | Command | Acts on |
 |---|---|
 | `arrange`, `float-all` | the whole document, every tag |
+| `auto-tile` | the daemon's mode, persisted to `config.json` |
 | `dock`, `float`, `tab`, `split-terminal` | the window's own tag |
 | `window-tag`, `tag-remove` | the named tag and its views |
 | `tag-view` | the active tag (screen contents) |

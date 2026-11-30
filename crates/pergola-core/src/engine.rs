@@ -27,6 +27,13 @@ impl Default for LayoutEngine {
     }
 }
 
+/// Smallest frame a panel can be drawn at, keyed by panel id: the client's
+/// `WM_NORMAL_HINTS` minimum plus its decorations, in pixels.
+///
+/// See [`LayoutEngine::rects_with`] for why the tiler has to know: a tile below
+/// this is one the WM silently grows the window out of.
+pub type Minimums = std::collections::HashMap<String, (f64, f64)>;
+
 /// A split boundary the pointer can drag: the gap rectangle plus what a pixel
 /// delta means in weight units.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,9 +68,7 @@ impl LayoutEngine {
     /// Map every node id to its rectangle inside `frame`. Split weights consume
     /// the space left after `(children - 1) * gap` has been removed.
     pub fn rects(&self, root: &LayoutNode, frame: Rect) -> Vec<(String, Rect)> {
-        let mut out = Vec::new();
-        self.place(root, frame, &mut out);
-        out
+        self.rects_with(root, frame, &Minimums::new())
     }
 
     /// The draggable boundaries of the tree: one [`GapHandle`] per gap between
@@ -74,7 +79,18 @@ impl LayoutEngine {
     /// same coordinates as [`Self::rects`], plus the denominator a pixel delta
     /// is divided by to become a weight delta.
     pub fn gap_handles(&self, root: &LayoutNode, frame: Rect) -> Vec<GapHandle> {
-        let rects = self.rects(root, frame);
+        self.gap_handles_with(root, frame, &Minimums::new())
+    }
+
+    /// [`Self::gap_handles`] over a layout that honours panel minimums, so the
+    /// grab areas sit on the boundaries the user can actually see.
+    pub fn gap_handles_with(
+        &self,
+        root: &LayoutNode,
+        frame: Rect,
+        minimums: &Minimums,
+    ) -> Vec<GapHandle> {
+        let rects = self.rects_with(root, frame, minimums);
         let find = |id: &str| {
             rects
                 .iter()
@@ -147,7 +163,40 @@ impl LayoutEngine {
             .map(|(_, r)| r)
     }
 
-    fn place(&self, node: &LayoutNode, frame: Rect, out: &mut Vec<(String, Rect)>) {
+    /// [`Self::rects`] with a floor under every panel: no tile is laid out
+    /// narrower or shorter than the window in it can be drawn.
+    ///
+    /// A tile smaller than `WM_NORMAL_HINTS` allows is not a layout but a
+    /// promise the WM breaks: it clamps the window to its minimum, so the window
+    /// lands wider than its tile, covers its neighbour and can run past the
+    /// screen edge (measured 2026-11-29: two Firefox windows at a 395 px tile
+    /// with a 552 px minimum — the second one sat 157 px off the right edge and
+    /// over the terminal beside it). `minimums` is keyed by panel id and given
+    /// in *frame* pixels, decorations included; a pane missing from the map
+    /// behaves exactly as it does in [`Self::rects`].
+    ///
+    /// When the floors together need more room than the frame offers, nothing
+    /// can honour them: the weights decide as before and the WM clamps, which
+    /// is the honest report of a screen that cannot hold these windows side by
+    /// side.
+    pub fn rects_with(
+        &self,
+        root: &LayoutNode,
+        frame: Rect,
+        minimums: &Minimums,
+    ) -> Vec<(String, Rect)> {
+        let mut out = Vec::new();
+        self.place(root, frame, minimums, &mut out);
+        out
+    }
+
+    fn place(
+        &self,
+        node: &LayoutNode,
+        frame: Rect,
+        minimums: &Minimums,
+        out: &mut Vec<(String, Rect)>,
+    ) {
         out.push((node.id().to_string(), frame));
         let LayoutNode::Split(s) = node else { return };
         if s.children.is_empty() {
@@ -155,37 +204,142 @@ impl LayoutEngine {
         }
         // A zero-weight child (a collapsed desktop leaf) takes no space and no
         // gap: otherwise docking beside the desktop would leave a black strip.
-        let visible = s
-            .children
-            .iter()
-            .zip(s.weights.iter())
-            .filter(|(_, w)| **w > 0.0)
-            .count();
+        let weights: Vec<f64> = (0..s.children.len())
+            .map(|i| s.weights.get(i).copied().unwrap_or(0.0))
+            .collect();
+        let visible = weights.iter().filter(|w| **w > 0.0).count();
         let total = match s.axis {
             Axis::X => frame.w,
             Axis::Y => frame.h,
         };
         let usable = (total - self.gap * (visible.saturating_sub(1)) as f64).max(0.0);
+        let floors: Vec<f64> = s
+            .children
+            .iter()
+            .map(|child| self.minimum_along(child, s.axis, minimums))
+            .collect();
+        let lengths = self.lengths(&weights, &floors, usable);
         let mut cursor = match s.axis {
             Axis::X => frame.x,
             Axis::Y => frame.y,
         };
         let mut placed = 0;
         for (i, child) in s.children.iter().enumerate() {
-            let weight = s.weights.get(i).copied().unwrap_or(0.0);
-            let length = usable * weight;
+            let length = lengths[i];
             let child_frame = match s.axis {
                 Axis::X => Rect::new(cursor, frame.y, length, frame.h),
                 Axis::Y => Rect::new(frame.x, cursor, frame.w, length),
             };
-            self.place(child, child_frame, out);
-            if weight > 0.0 {
+            self.place(child, child_frame, minimums, out);
+            if weights[i] > 0.0 {
                 placed += 1;
                 cursor += length;
                 if placed < visible {
                     cursor += self.gap;
                 }
             }
+        }
+    }
+
+    /// The smallest length a subtree can take on `axis`, in pixels.
+    ///
+    /// Along a split's own axis its children stand end to end, so their floors
+    /// add up (gaps included); across it they share one length, so the largest
+    /// floor wins. This is what lets a floor be honoured three levels down: the
+    /// parent reserves the whole subtree's minimum before dividing the rest.
+    fn minimum_along(&self, node: &LayoutNode, axis: Axis, minimums: &Minimums) -> f64 {
+        match node {
+            LayoutNode::Panel(p) => minimums
+                .get(&p.id)
+                .map(|(w, h)| if axis == Axis::X { *w } else { *h })
+                .unwrap_or(0.0),
+            LayoutNode::Split(s) => {
+                let mut sum = 0.0;
+                let mut most: f64 = 0.0;
+                let mut count = 0usize;
+                for (i, child) in s.children.iter().enumerate() {
+                    if s.weights.get(i).copied().unwrap_or(0.0) <= 0.0 {
+                        continue;
+                    }
+                    count += 1;
+                    let floor = self.minimum_along(child, axis, minimums);
+                    sum += floor;
+                    most = most.max(floor);
+                }
+                if s.axis == axis {
+                    sum + self.gap * (count.saturating_sub(1)) as f64
+                } else {
+                    most
+                }
+            }
+            LayoutNode::Desktop(_) => 0.0,
+        }
+    }
+
+    /// Lengths along one split: proportional to the weights, but no child under
+    /// its floor while the space can hold the floors.
+    ///
+    /// Water-filling: share the space by weight, pin every child that comes up
+    /// short at its floor, and give the space the pins freed back to the rest —
+    /// repeating until nothing is short. Each round pins at least one child, so
+    /// it terminates; the last round leaves at most a sub-pixel tail unspent.
+    fn lengths(&self, weights: &[f64], floors: &[f64], usable: f64) -> Vec<f64> {
+        let mut out = vec![0.0; weights.len()];
+        let visible: Vec<usize> = (0..weights.len()).filter(|i| weights[*i] > 0.0).collect();
+        if visible.is_empty() || usable <= 0.0 {
+            return out;
+        }
+        let total_weight: f64 = visible.iter().map(|i| weights[*i]).sum();
+        let need: f64 = visible.iter().map(|i| floors[*i].max(0.0)).sum();
+        // No floors, or no room for them: the weights decide, exactly as before
+        // this method existed.
+        if need <= 0.0 || need > usable {
+            for &i in &visible {
+                out[i] = usable * weights[i] / total_weight;
+            }
+            return out;
+        }
+        let mut pinned = vec![false; weights.len()];
+        loop {
+            let fixed: f64 = visible.iter().filter(|i| pinned[**i]).map(|i| floors[*i]).sum();
+            let free_weight: f64 = visible
+                .iter()
+                .filter(|i| !pinned[**i])
+                .map(|i| weights[*i])
+                .sum();
+            let room = (usable - fixed).max(0.0);
+            let mut pinned_any = false;
+            for &i in &visible {
+                if pinned[i] {
+                    out[i] = floors[i];
+                    continue;
+                }
+                let share = if free_weight > 0.0 {
+                    room * weights[i] / free_weight
+                } else {
+                    0.0
+                };
+                if share < floors[i] {
+                    pinned[i] = true;
+                    out[i] = floors[i];
+                    pinned_any = true;
+                } else {
+                    out[i] = share;
+                }
+            }
+            if pinned_any {
+                continue;
+            }
+            // Every child pinned at its floor still leaves room: spread the
+            // remainder by weight, so the split fills its frame.
+            let spent: f64 = visible.iter().map(|i| out[*i]).sum();
+            let leftover = usable - spent;
+            if leftover > 0.5 {
+                for &i in &visible {
+                    out[i] += leftover * weights[i] / total_weight;
+                }
+            }
+            return out;
         }
     }
 
@@ -1045,5 +1199,133 @@ mod tests {
         let p = out.panel_containing("s-x").unwrap();
         assert!(p.is_tab_group());
         assert_eq!(p.id, "p-a");
+    }
+
+    // MARK: minimum sizes
+
+    fn floors(pairs: &[(&str, f64, f64)]) -> Minimums {
+        pairs
+            .iter()
+            .map(|(id, w, h)| (format!("p-{id}"), (*w, *h)))
+            .collect()
+    }
+
+    fn rect_of(rects: &[(String, Rect)], id: &str) -> Rect {
+        rects.iter().find(|(nid, _)| nid == id).unwrap().1
+    }
+
+    /// The property the fix exists for: a frame narrower than the window's
+    /// minimum is where the WM grows the window over its neighbour.
+    #[test]
+    fn a_tile_is_never_smaller_than_its_window_minimum() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        // Two windows side by side, the left one unable to go below 552 px —
+        // the Firefox-meets-terminal case that overlapped on 2026-11-29.
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), panel("b")]);
+        let mins = floors(&[("a", 552.0, 0.0), ("b", 53.0, 0.0)]);
+        let r = e.rects_with(&tree, frame(), &mins);
+        let a = rect_of(&r, "p-a");
+        let b = rect_of(&r, "p-b");
+        assert!(a.w >= 552.0, "a got {}", a.w);
+        assert!(b.w >= 53.0, "b got {}", b.w);
+        // The floors are taken out of the space, not added on top of it: the
+        // tiles stay inside the frame and do not overlap.
+        assert!(b.max_x() <= frame().max_x() + 1e-9);
+        assert!(a.max_x() <= b.x + 1e-9, "the tiles overlap");
+        assert!((a.w + b.w + 6.0 - frame().w).abs() < 1e-6, "the split stopped filling its frame");
+    }
+
+    #[test]
+    fn minimums_leave_a_layout_without_floors_alone() {
+        let e = LayoutEngine::new(10.0, 0.05);
+        let tree = LayoutNode::Split(Split::with_weights(
+            "root",
+            Axis::X,
+            vec![panel("a"), panel("b")],
+            vec![0.25, 0.75],
+        ));
+        assert_eq!(e.rects_with(&tree, frame(), &Minimums::new()), e.rects(&tree, frame()));
+    }
+
+    #[test]
+    fn a_floor_that_already_fits_changes_nothing() {
+        let e = LayoutEngine::new(10.0, 0.05);
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), panel("b")]);
+        let mins = floors(&[("a", 100.0, 0.0), ("b", 100.0, 0.0)]);
+        let r = e.rects_with(&tree, frame(), &mins);
+        // 50/50 of 990 px still beats both floors, so it is the layout.
+        assert!((rect_of(&r, "p-a").w - 495.0).abs() < 1e-9);
+    }
+
+    /// A floor three levels down reaches the parent that divides the space: a
+    /// split cannot hand its subtree less than the subtree's own minimum.
+    #[test]
+    fn a_nested_floor_reaches_the_split_that_divides_it() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        // A lopsided column: the small child would get 118 px of the 600 px
+        // frame, under the 150 px its window needs, and the sibling must give
+        // the difference up.
+        let inner = LayoutNode::Split(Split::with_weights(
+            "inner",
+            Axis::Y,
+            vec![panel("b"), panel("c")],
+            vec![0.8, 0.2],
+        ));
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), inner]);
+        let mins = floors(&[("a", 0.0, 0.0), ("b", 0.0, 150.0), ("c", 0.0, 150.0)]);
+        let r = e.rects_with(&tree, frame(), &mins);
+        let b = rect_of(&r, "p-b");
+        let c = rect_of(&r, "p-c");
+        assert!(b.h >= 150.0 - 1e-9, "b got {}", b.h);
+        assert!(c.h >= 150.0 - 1e-9, "c got {}", c.h);
+        assert!(b.max_y() <= c.y + 1e-9);
+        assert!((b.h + c.h + 6.0 - frame().h).abs() < 1e-6, "the column stopped filling its frame");
+    }
+
+    /// A floor on the axis a split does *not* divide is shared, not added: all
+    /// children get the parent's width, so the largest floor is the group's.
+    #[test]
+    fn a_cross_axis_floor_belongs_to_the_whole_group() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        let inner = LayoutNode::split("inner", Axis::Y, vec![panel("b"), panel("c")]);
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), inner]);
+        let mins = floors(&[("a", 0.0, 0.0), ("b", 700.0, 0.0), ("c", 700.0, 0.0)]);
+        let r = e.rects_with(&tree, frame(), &mins);
+        let b = rect_of(&r, "p-b");
+        let c = rect_of(&r, "p-c");
+        let a = rect_of(&r, "p-a");
+        assert!(b.w >= 700.0 && c.w >= 700.0, "{} / {}", b.w, c.w);
+        assert!((b.w - c.w).abs() < 1e-9, "stacked siblings drifted apart");
+        assert!((a.w + b.w + 6.0 - frame().w).abs() < 1e-6);
+    }
+
+    /// When the floors cannot all fit, no arrangement honours them. The weights
+    /// must still fill the frame exactly: overflowing tiles would overlap *and*
+    /// leave the screen, and the WM clamps one window either way.
+    #[test]
+    fn floors_that_cannot_fit_fall_back_to_the_weights() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), panel("b")]);
+        let mins = floors(&[("a", 900.0, 0.0), ("b", 900.0, 0.0)]);
+        let r = e.rects_with(&tree, frame(), &mins);
+        let a = rect_of(&r, "p-a");
+        let b = rect_of(&r, "p-b");
+        assert!((a.w - b.w).abs() < 1e-9, "the weights were not respected");
+        assert!(b.max_x() <= frame().max_x() + 1e-9, "the split left its frame");
+    }
+
+    #[test]
+    fn a_collapsed_desktop_leaf_keeps_no_space_and_no_floor() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        let tree = LayoutNode::Split(Split::with_weights(
+            "root",
+            Axis::X,
+            vec![panel("a"), LayoutNode::desktop()],
+            vec![1.0, 0.0],
+        ));
+        let r = e.rects_with(&tree, frame(), &Minimums::new());
+        let d = rect_of(&r, "desktop");
+        assert!(d.w.abs() < 1e-9);
+        assert!((rect_of(&r, "p-a").w - frame().w).abs() < 1e-9);
     }
 }

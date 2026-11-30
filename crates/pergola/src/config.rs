@@ -39,6 +39,72 @@ impl AutoDock {
     }
 }
 
+/// Whether the daemon re-tiles the screen when the set of windows changes.
+///
+/// `off` leaves every layout to the user (the default), `new` re-arranges the
+/// whole tree when a window *opens* so the new window is never left floating on
+/// top of the others, and `all` also re-arranges when one *closes*, so the
+/// remaining shares stay even instead of only collapsing the hole. It is a
+/// different question from [`AutoDock`]: docking inserts one window beside the
+/// focus, auto-tiling rebuilds the layout into equal shares.
+///
+/// The words are `AutoDock`'s on purpose — `off`, `new`, `all`, plus the old
+/// boolean form — so a person who set one already knows how to set the other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoTile {
+    Off,
+    New,
+    All,
+}
+
+impl Default for AutoTile {
+    fn default() -> Self {
+        Self::Off
+    }
+}
+
+impl AutoTile {
+    /// The word this mode is written as, in `config.json` and in a reply.
+    pub fn word(self) -> &'static str {
+        match self {
+            AutoTile::Off => "off",
+            AutoTile::New => "new",
+            AutoTile::All => "all",
+        }
+    }
+
+    /// Whether this membership change is one auto-tiling answers. `opened` and
+    /// `closed` describe windows appearing and disappearing since the last
+    /// reconcile; a move between tags is neither, so the user's own reshuffling
+    /// is never undone by a tiler they forgot they switched on.
+    pub fn wants(self, opened: bool, closed: bool) -> bool {
+        match self {
+            AutoTile::Off => false,
+            AutoTile::New => opened,
+            AutoTile::All => opened || closed,
+        }
+    }
+}
+
+impl Serialize for AutoTile {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self.word())
+    }
+}
+
+impl<'de> Deserialize<'de> for AutoTile {
+    /// Parsed by `AutoDock`'s reader: the same three words, the same old
+    /// boolean, the same error message — one parser, so the two keys can never
+    /// drift apart in spelling.
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Ok(match AutoDock::deserialize(d)? {
+            AutoDock::Off => AutoTile::Off,
+            AutoDock::New => AutoTile::New,
+            AutoDock::All => AutoTile::All,
+        })
+    }
+}
+
 impl Serialize for AutoDock {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
         s.serialize_str(match self {
@@ -82,6 +148,8 @@ pub struct Config {
     pub minimum_share: f64,
     /// Dock new windows automatically instead of leaving them floating.
     pub auto_dock: AutoDock,
+    /// Re-tile the screen when a window opens (or, at `all`, closes).
+    pub auto_tile: AutoTile,
     /// Show the tree overlay when the camera moves.
     pub overlay: bool,
     /// Strength of the overlay's dim layer, 0 (off) to 0.9. Only used when a
@@ -119,6 +187,7 @@ impl Default for Config {
             gap: 6.0,
             minimum_share: 0.05,
             auto_dock: AutoDock::Off,
+            auto_tile: AutoTile::Off,
             // The overlay is a debugging aid, not decoration: lines in the gaps
             // and a viewport frame, off unless asked for (or `everything`).
             overlay: false,
@@ -142,6 +211,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "gap",
     "minimum_share",
     "auto_dock",
+    "auto_tile",
     "overlay",
     "dim",
     "desktop_share",
@@ -378,6 +448,12 @@ fn parse_value(key: &str, text: &str) -> Result<serde_json::Value> {
             "all" | "true" | "on" | "everything" => "all",
             _ => anyhow::bail!("auto_dock must be off, new or all, got {text:?}"),
         }),
+        "auto_tile" => serde_json::json!(match text.to_ascii_lowercase().as_str() {
+            "off" | "false" | "none" | "never" => "off",
+            "new" => "new",
+            "all" | "true" | "on" | "everything" => "all",
+            _ => anyhow::bail!("auto_tile must be off, new or all, got {text:?}"),
+        }),
         "terminal" => {
             if text.is_empty() {
                 anyhow::bail!("terminal cannot be empty");
@@ -406,6 +482,7 @@ pub fn help_text(key: &str) -> &'static str {
         "gap" => "pixels between tiles; 0 to 400 (default 6)",
         "minimum_share" => "smallest share a tile can be squeezed to; >0 and <=0.5 (default 0.05)",
         "auto_dock" => "off | new | all: tile a window when it appears (default off)",
+        "auto_tile" => "off | new | all: re-arrange the screen when windows open, or also close (default off)",
         "overlay" => "draw split lines in the gaps; on | off (default off)",
         "dim" => "overlay dim strength under a compositor; 0 (off) to 0.9 (default 0.4)",
         "desktop_share" => "screen share the desktop leaf keeps; 0 to <1 (default 0)",
@@ -459,6 +536,7 @@ pub fn value_text(config: &Config, key: &str) -> String {
             AutoDock::New => "new".to_string(),
             AutoDock::All => "all".to_string(),
         },
+        "auto_tile" => config.auto_tile.word().to_string(),
         "overlay" => config.overlay.to_string(),
         "dim" => format!("{}", config.dim),
         "desktop_share" => format!("{}", config.desktop_share),
@@ -788,6 +866,34 @@ mod tests {
     }
 
     #[test]
+    fn auto_tile_reads_the_same_three_words_and_answers_membership_changes() {
+        // The table the key promises: what each mode does to a window opening
+        // and to one closing.
+        let cases = [
+            (AutoTile::Off, true, false, false, "off never re-arranges"),
+            (AutoTile::Off, false, true, false, "off never re-arranges on close"),
+            (AutoTile::New, true, false, true, "new tiles a window that opens"),
+            (AutoTile::New, false, true, false, "new leaves a close to the collapse"),
+            (AutoTile::All, true, false, true, "all tiles a window that opens"),
+            (AutoTile::All, false, true, true, "all re-arranges when one closes"),
+        ];
+        for (mode, opened, closed, want, why) in cases {
+            assert_eq!(mode.wants(opened, closed), want, "{why}");
+        }
+        // Same parser as auto_dock, so the old boolean and the words work.
+        let on: Config = serde_json::from_str(r#"{"auto_tile":true}"#).unwrap();
+        assert_eq!(on.auto_tile, AutoTile::All);
+        let off: Config = serde_json::from_str(r#"{"auto_tile":false}"#).unwrap();
+        assert_eq!(off.auto_tile, AutoTile::Off);
+        for (text, want) in [("off", AutoTile::Off), ("new", AutoTile::New), ("all", AutoTile::All)] {
+            let c: Config = serde_json::from_str(&format!(r#"{{"auto_tile":"{text}"}}"#)).unwrap();
+            assert_eq!(c.auto_tile, want);
+        }
+        let encoded = serde_json::to_string(&Config::default()).unwrap();
+        assert!(encoded.contains(r#""auto_tile":"off""#), "{encoded}");
+    }
+
+    #[test]
     fn bind_preserves_unknown_keys_and_other_settings() {
         let path = scratch("preserve");
         std::fs::write(&path, r#"{"gap":6.0,"future_option":"keep me"}"#).unwrap();
@@ -1054,10 +1160,13 @@ mod tests {
         assert_eq!(parse_value("overlay", "off").unwrap(), serde_json::json!(false));
         assert_eq!(parse_value("auto_dock", "new").unwrap(), serde_json::json!("new"));
         assert_eq!(parse_value("auto_dock", "true").unwrap(), serde_json::json!("all"));
+        assert_eq!(parse_value("auto_tile", "all").unwrap(), serde_json::json!("all"));
+        assert_eq!(parse_value("auto_tile", "off").unwrap(), serde_json::json!("off"));
         assert_eq!(parse_value("terminal", "foot").unwrap(), serde_json::json!("foot"));
         assert!(parse_value("gap", "wide").is_err());
         assert!(parse_value("overlay", "maybe").is_err());
         assert!(parse_value("auto_dock", "sometimes").is_err());
+        assert!(parse_value("auto_tile", "sometimes").is_err());
         assert!(parse_value("terminal", "  ").is_err());
     }
 

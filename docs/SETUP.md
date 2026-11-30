@@ -126,6 +126,7 @@ the defaults):
   "gap": 6.0,
   "minimum_share": 0.05,
   "auto_dock": "off",
+  "auto_tile": "off",
   "overlay": false,
   "desktop_share": 0.0,
   "hotkeys": true,
@@ -145,6 +146,7 @@ the defaults):
 | `gap` | `6.0` | pixels between tiles, and width of the overlay divider |
 | `minimum_share` | `0.05` | smallest fraction a tile can be squeezed to when weights are edited |
 | `auto_dock` | `"off"` | `off`, `new` or `all`: whether a new window is docked (`new` after startup, `all` including the session it found); the old `true`/`false` still parses |
+| `auto_tile` | `"off"` | `off`, `new` or `all`: re-arrange the whole screen when a window opens (`new`), or also when one closes (`all`). `Ctrl+Alt+Shift+A` toggles it; the choice is written to this file, so it survives a restart |
 | `overlay` | `false` | draw split lines in the gaps and a frame around the viewport, plus a dim layer when a compositor can render it |
 | `dim` | `0.4` | strength of the overlay's dim layer, `0` (off) to `0.9`; only used with a compositor. At `0` the split lines are 4 px wide instead of 2, so the boundary still reads without a dim layer |
 | `tags` | `false` | bind `Super+1`…`9` (`Ctrl+Alt+1`…`9` first) to the nine named workspaces, and `Super+Shift+n` to move the focused window onto one. `on`/`off` |
@@ -440,6 +442,8 @@ stopping returns every window to the desktop layer.
 | Daemon exits at login | `journalctl --user -u pergola -n 50`; usually `DISPLAY` — re-run `install.sh` from the right session |
 
 Tuning knobs that answer the most common complaints: `gap` (thicker split
-lines and spacing), `desktop_share` (keep a desktop strip when docking), and
+lines and spacing), `desktop_share` (keep a desktop strip when docking),
 `auto_dock` (stop new windows from floating: `new` docks windows opened after
-the daemon started, `all` also adopts the session it found).
+the daemon started, `all` also adopts the session it found) and `auto_tile`
+(stop the screen from going untidy: `new` re-arranges every window whenever one
+opens, `all` also when one closes; `Ctrl+Alt+Shift+A` turns it on and off).

@@ -487,6 +487,49 @@ sleep 0.3
 check_eq "desktop" "$(json_field 'd["doc"]["root"]["id"]')" "float-all returns to the desktop leaf"
 check_eq "3" "$(P list | grep -c '^floating')" "three floating windows"
 
+# A tile is never laid out narrower than the window in it can be drawn. The
+# fixture is a real X client whose WM_NORMAL_HINTS minimum is 1200 px — the
+# Firefox case (552 px) in a size the sandbox can exercise: before the tiler
+# read the minimum it handed this window a ~797 px tile, the WM grew it to its
+# minimum, and the window covered its neighbour and left the screen. Two
+# assertions, because they fail for different reasons: the tile the daemon
+# computes must reserve the floor, and the frame the server reports must match
+# that tile (a squatter drifts by hundreds of pixels, far past the increment
+# tolerance `check_geometry` allows).
+say "  a tile respects the window's own minimum size"
+"$ROOT/scripts/xhelper.py" minwin 1200 300 3600 >"$TMP/minwin.out" 2>&1 & MINWIN_PID=$!
+XPIDS+=("$MINWIN_PID")
+MIN_WIN=""
+for _ in $(seq 1 50); do
+  MIN_WIN=$(head -1 "$TMP/minwin.out" 2>/dev/null)
+  [ -n "$MIN_WIN" ] && break
+  sleep 0.1
+done
+[ -n "$MIN_WIN" ] || fail "the minimum-size fixture did not map"
+for _ in $(seq 1 50); do
+  P list | grep -qi 'pergola-e2e-minwin' && break
+  sleep 0.1
+done
+P list | grep -qi 'pergola-e2e-minwin' || fail "the minimum-size fixture was not adopted"
+P arrange >/dev/null || fail "arrange with a minimum-size window"
+sleep 0.5
+MIN_PANEL="p-$(printf '%x' $((MIN_WIN)))"
+MIN_RECT=$(P rects | awk -v p="$MIN_PANEL" '$1 == p {print $4}')
+if [ -n "$MIN_RECT" ]; then
+  if [ "$MIN_RECT" -ge 1200 ] 2>/dev/null; then
+    ok "the tile reserves the window minimum (${MIN_RECT}px for a 1200px minimum)"
+  else
+    bad "the tile is ${MIN_RECT}px wide for a 1200px minimum"
+  fi
+else
+  bad "no tile for the minimum-size window $MIN_WIN (panel $MIN_PANEL)"
+fi
+check_geometry "after arrange with a minimum-size window"
+kill "$MINWIN_PID" 2>/dev/null || true
+sleep 0.6
+P arrange >/dev/null 2>&1
+sleep 0.3
+
 say
 say "6. persistence across a daemon restart"
 P arrange >/dev/null; sleep 0.2
@@ -1884,7 +1927,150 @@ fi
 sleep 0.3
 
 say
-say "17. screenshot"
+say "17. auto-tiling keeps the screen tiled by itself"
+# The claim of the mode is geometric, so it is checked on the X server's own
+# frames, not on the daemon's bookkeeping: no tile may cover another. Floating
+# windows are excluded on purpose — overlapping is what floating is for — and so
+# are hidden tab views, which share their panel's rectangle by design. What is
+# compared is therefore the panels actually on screen and the window each one
+# shows, so a tab group cannot read as an overlap. Geometry is applied
+# asynchronously, so the check polls: a window the daemon has just docked still
+# wears its opening size for a moment, and reading that moment as an overlap
+# would blame the layout for the WM's latency.
+no_overlaps() {
+  local shown=() id win
+  while read -r id; do
+    win=$(panel_window "$id")
+    [ -n "$win" ] && shown+=("$win")
+  done < <(P rects | awk '{print $1}')
+  wmctrl -lG | python3 -c '
+import sys
+
+want = {int(w, 16) for w in sys.argv[1:]}
+if not want:
+    print("no panel is on screen")
+    sys.exit(1)
+rows = []
+for line in sys.stdin:
+    f = line.split()
+    if len(f) < 6:
+        continue
+    try:
+        wid = int(f[0], 16)
+        x, y, w, h = (int(v) for v in f[2:6])
+    except ValueError:
+        continue
+    if wid in want:
+        rows.append((f[0], x, y, w, h))
+bad = 0
+for i, (a, ax, ay, aw, ah) in enumerate(rows):
+    for b, bx, by, bw, bh in rows[i + 1:]:
+        w = min(ax + aw, bx + bw) - max(ax, bx)
+        h = min(ay + ah, by + bh) - max(ay, by)
+        if w > 2 and h > 2:
+            print(f"{a} overlaps {b} by {w}x{h}")
+            bad += 1
+sys.exit(1 if bad else 0)
+' ${shown[@]+"${shown[@]}"}
+}
+wait_no_overlaps() { # label
+  local label="$1" why=""
+  for _ in $(seq 1 40); do
+    if why=$(no_overlaps 2>&1); then
+      ok "$label"
+      return 0
+    fi
+    sleep 0.1
+  done
+  bad "$label: $why"
+}
+P tag-view all >/dev/null 2>&1; sleep 0.3
+P float-all >/dev/null 2>&1; sleep 0.3
+P arrange >/dev/null || fail "arrange before auto-tiling"
+sleep 0.5
+BASE=$(P list | grep -c '^docked')
+[ "$BASE" -ge 1 ] || fail "no docked window to compare against"
+TOGGLE=$(command_chord 'auto-tile toggle') || fail "auto-tile has no chord"
+xdotool key "$TOGGLE"; sleep 0.8
+MODE=""
+for _ in $(seq 1 30); do
+  MODE=$(P auto-tile 2>&1)
+  case "$MODE" in *"auto-tile all") break ;; esac
+  sleep 0.1
+done
+check_eq "auto-tile all" "$MODE" "the chord turns auto-tiling on"
+if P config | awk '$1 == "auto_tile"' | grep -q 'config\.json'; then
+  ok "the mode is written to config.json, so a restart keeps it"
+else
+  bad "auto_tile was not persisted: $(P config | awk '$1 == "auto_tile"')"
+fi
+# A window that opens is tiled: the arrangement must take it, not leave it
+# floating on top of the others.
+xterm -T pergola-e2e-autotile -e sh -c 'exec sleep 3600' >/dev/null 2>&1 & AUTO_PID=$!
+XPIDS+=("$AUTO_PID")
+for _ in $(seq 1 50); do
+  [ "$(P list | grep -c '^docked')" -gt "$BASE" ] && break
+  sleep 0.1
+done
+check_eq "$((BASE + 1))" "$(P list | grep -c '^docked')" "a window that opens is tiled"
+wait_no_overlaps "the tiled window does not cover the others"
+# ... and one that closes: `all` re-arranges, so the shares stay even.
+kill "$AUTO_PID" 2>/dev/null || true
+for _ in $(seq 1 50); do
+  [ "$(P list | grep -c '^docked')" -eq "$BASE" ] && break
+  sleep 0.1
+done
+check_eq "$BASE" "$(P list | grep -c '^docked')" "a window that closes leaves the screen tiled"
+wait_no_overlaps "the remaining tiles fill the screen without overlapping"
+# Off is off: with the mode off, a new window floats and nothing re-arranges.
+xdotool key "$TOGGLE"; sleep 0.8
+for _ in $(seq 1 30); do
+  MODE=$(P auto-tile 2>&1)
+  [ "$MODE" = "auto-tile off" ] && break
+  sleep 0.1
+done
+check_eq "auto-tile off" "$MODE" "the same chord turns auto-tiling off"
+xterm -T pergola-e2e-autotile-off -e sh -c 'exec sleep 3600' >/dev/null 2>&1 & OFF_PID=$!
+XPIDS+=("$OFF_PID")
+for _ in $(seq 1 50); do
+  P list | grep -q '^floating.*pergola-e2e-autotile-off' && break
+  sleep 0.1
+done
+if P list | grep -q '^floating.*pergola-e2e-autotile-off' &&
+   [ "$(P list | grep -c '^docked')" -eq "$BASE" ]; then
+  ok "with auto-tiling off a new window floats and the layout is untouched"
+else
+  bad "auto-tiling off still rearranged: $(P list | grep -c '^docked') docked, $(P list | grep pergola-e2e-autotile-off)"
+fi
+kill "$OFF_PID" 2>/dev/null || true
+sleep 0.5
+# A window that cannot be drawn narrower than its own minimum must still get a
+# tile at least that wide: the layout reserves WM_NORMAL_HINTS first. Without
+# that reservation the WM grows the window past its tile and over the neighbour
+# (measured 2026-11-29: Firefox at a 395 px tile with a 552 px minimum, 157 px
+# off the right edge). `xhelper minwin` is a real client with the property set
+# through the ICCCM wire form, so this is the WM's clamp being measured, not the
+# daemon's arithmetic.
+xdotool key "$TOGGLE"; sleep 0.6
+python3 "$XH" minwin 600 320 >"$TMP/minwin.id" 2>"$TMP/minwin.err" & MINHELPER=$!
+XPIDS+=("$MINHELPER")
+for _ in $(seq 1 50); do [ -s "$TMP/minwin.id" ] && break; sleep 0.1; done
+MINWIN=$(cat "$TMP/minwin.id" 2>/dev/null)
+[ -n "$MINWIN" ] || fail "the minimum-size window did not appear: $(cat "$TMP/minwin.err" 2>/dev/null)"
+for _ in $(seq 1 50); do P list | grep -q pergola-e2e-minwin && break; sleep 0.1; done
+TILE_W=$(P rects | awk -v p="p-$(printf '%x' "$MINWIN")" '$1 == p {print $4}')
+if [ -n "$TILE_W" ] && [ "$TILE_W" -ge 600 ]; then
+  ok "a 600 px minimum window gets a tile at least that wide ($TILE_W px)"
+else
+  bad "the minimum-size window got a $TILE_W px tile, under its 600 px minimum: $(P list | grep pergola-e2e-minwin)"
+fi
+wait_no_overlaps "the minimum-size window does not cover its neighbour"
+kill "$MINHELPER" 2>/dev/null || true
+sleep 0.5
+xdotool key "$TOGGLE"; sleep 0.5   # leave auto-tiling off, as it was found
+
+say
+say "18. screenshot"
 import -window root "$TMP/shot.png" 2>/dev/null && cp "$TMP/shot.png" /tmp/pergola-e2e-shot.png && ok "screenshot at /tmp/pergola-e2e-shot.png"
 
 # Undo can restore a snapshot made before a window existed. The new window

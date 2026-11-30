@@ -16,16 +16,16 @@ use anyhow::{anyhow, Context, Result};
 use pergola_core::engine::replace_node;
 use pergola_core::{
     Axis, Camera, CameraAction, Command, Direction, FloatingWindow, GapHandle, History, IRect,
-    LayoutDocument, LayoutEngine, LayoutFile, LayoutNode, Rect, SeatRecord,
+    LayoutDocument, LayoutEngine, LayoutFile, LayoutNode, Minimums, Rect, SeatRecord,
 };
 use pergola_x11::{
-    command_for_key, describe, event_mods, snap_to_hints, KeyBinding, WindowInfo, X11,
+    command_for_key, describe, event_mods, frame_minimum, snap_to_hints, KeyBinding, WindowInfo, X11,
 };
 use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{ClientMessageEvent, ConfigureNotifyEvent};
 use x11rb::protocol::Event;
 
-use crate::config::{self, Config};
+use crate::config::{self, AutoTile, Config};
 use crate::ipc::{Request, Response};
 
 /// Wait on the X connection and the IPC reader together. X11 may already have
@@ -534,9 +534,21 @@ impl Daemon {
     }
 
     fn reconcile_layout(&mut self) -> Result<()> {
+        // What the client list did, not only that something did: `auto_tile`
+        // distinguishes a window opening from one closing, and a reconfigure
+        // (a resize, a title change) is neither.
+        let before: HashSet<u32> = self.seats.iter().map(|s| s.window).collect();
         if self.reconcile()? {
+            let after: HashSet<u32> = self.seats.iter().map(|s| s.window).collect();
+            let opened = after.difference(&before).next().is_some();
+            let closed = before.difference(&after).next().is_some();
             if self.drag.is_some() {
                 let _ = self.end_gap_drag();
+            }
+            // Re-tile before the apply below, so one apply draws the layout the
+            // screen ends up in rather than an intermediate one.
+            if self.config.auto_tile.wants(opened, closed) {
+                let _ = self.arrange_tree();
             }
             self.normalize_camera();
             let _ = self.apply();
@@ -591,6 +603,81 @@ impl Daemon {
             self.camera.framed = new_root.id().to_string();
         }
         self.file.doc.root = new_root;
+    }
+
+    /// The layout of the tree that is on screen, as every consumer must see it:
+    /// `apply` (where windows go), the `rects` command (`pi-tile` verifies
+    /// against it) and the pointer's gap bands all come through here, so the
+    /// three can never disagree about a tile.
+    ///
+    /// Returns the rects, the world rectangle the camera is framing (None when
+    /// the whole tree is shown) and the floors the rects were laid out under —
+    /// callers need the first two for their transform and the third when they
+    /// derive geometry of their own (the pointer's gap bands).
+    fn shown_layout(
+        &self,
+        shown: &LayoutNode,
+        world: Rect,
+    ) -> (Vec<(String, Rect)>, Option<Rect>, Minimums) {
+        // The camera framing is read from the unconstrained tree: it names a
+        // node, not a shape, and a floor below it must not move the viewport.
+        let plain = self.engine.rects(shown, world);
+        let framed = if self.camera.framed != shown.id() {
+            plain
+                .iter()
+                .find(|(id, _)| id == &self.camera.framed)
+                .map(|(_, r)| *r)
+        } else {
+            None
+        };
+        let minimums = self.frame_minimums(shown, framed, world);
+        if minimums.is_empty() {
+            return (plain, framed, minimums);
+        }
+        (self.engine.rects_with(shown, world, &minimums), framed, minimums)
+    }
+
+    /// The smallest frame every visible panel can be drawn at, in world pixels.
+    ///
+    /// A window's `WM_NORMAL_HINTS` minimum is a client size; a tile is a frame,
+    /// so the decorations come back on. Only the panel's *visible* view counts:
+    /// a tab group is one rectangle, so a hidden tab's minimum cannot make the
+    /// tile grow (its next selection will, on the next apply).
+    ///
+    /// The camera zooms the world up to fill the screen, so a pixel on screen is
+    /// `1 / scale` world pixels: dividing by the scale asks for exactly the
+    /// window's minimum where the window actually sits, and asks less when the
+    /// camera is showing a zoomed-in subtree.
+    fn frame_minimums(
+        &self,
+        shown: &LayoutNode,
+        framed: Option<Rect>,
+        world: Rect,
+    ) -> Minimums {
+        let scale = match framed {
+            Some(f) if f.w > 1.0 && f.h > 1.0 => (world.w / f.w).max(0.01),
+            _ => 1.0,
+        };
+        let mut minimums = Minimums::new();
+        for node in shown.flatten() {
+            let LayoutNode::Panel(panel) = node else {
+                continue;
+            };
+            let Some(seat_id) = panel.visible() else {
+                continue;
+            };
+            let Some(seat) = self.seats.iter().find(|s| s.seat == seat_id) else {
+                continue;
+            };
+            let Some((w, h)) = frame_minimum(
+                self.x.size_hints(seat.window),
+                self.x.frame_extents(seat.window),
+            ) else {
+                continue;
+            };
+            minimums.insert(panel.id.clone(), (w / scale, h / scale));
+        }
+        minimums
     }
 
     /// Is this window on a host desktop the WM is not showing? See
@@ -820,15 +907,7 @@ impl Daemon {
         // Only the active tag's views are on screen. With no tag active this is
         // the whole tree, so a user who never names a workspace sees no change.
         let shown = self.file.doc.active_tree();
-        let rects = self.engine.rects(&shown, world);
-        let framed = if self.camera.framed != shown.id() {
-            rects
-                .iter()
-                .find(|(id, _)| id == &self.camera.framed)
-                .map(|(_, r)| *r)
-        } else {
-            None
-        };
+        let (rects, framed, _) = self.shown_layout(&shown, world);
         let tf = |r: Rect| transform(r, framed, world);
 
         for (id, rect) in &rects {
@@ -1040,17 +1119,11 @@ impl Daemon {
         let screen = self.x.workarea_rect()?;
         let world = screen.to_rect();
         let shown = self.file.doc.active_tree();
-        let rects = self.engine.rects(&shown, world);
-        let framed = if self.camera.framed != shown.id() {
-            rects
-                .iter()
-                .find(|(id, _)| id == &self.camera.framed)
-                .map(|(_, r)| *r)
-        } else {
-            None
-        };
+        let (_, framed, minimums) = self.shown_layout(&shown, world);
         let tf = |r: Rect| transform(r, framed, world);
-        let mut handles = self.engine.gap_handles(&shown, world);
+        // The boundaries sit where the tiles are, floors included: a handle
+        // drawn at the unconstrained split would grab the wrong pixels.
+        let mut handles = self.engine.gap_handles_with(&shown, world, &minimums);
         let mut bands = Vec::new();
         for h in &mut handles {
             let shown = tf(h.band);
@@ -1194,6 +1267,7 @@ impl Daemon {
             "dock" => self.dock(rest),
             "float" => self.float(rest),
             "arrange" => self.arrange(),
+            "auto-tile" => self.auto_tile(rest),
             "float-all" => self.float_all(),
             "gap" => self.set_gap(rest),
             "ratio" => self.set_ratio(rest),
@@ -1319,15 +1393,7 @@ impl Daemon {
     fn rects(&self, args: &[String]) -> Result<String> {
         let screen = self.x.workarea_rect()?.to_rect();
         let shown = self.file.doc.active_tree();
-        let rects = self.engine.rects(&shown, screen);
-        let framed = if self.camera.framed != shown.id() {
-            rects
-                .iter()
-                .find(|(id, _)| id == &self.camera.framed)
-                .map(|(_, r)| *r)
-        } else {
-            None
-        };
+        let (rects, framed, _) = self.shown_layout(&shown, screen);
         if std::env::var_os("PERGOLA_DEBUG").is_some() {
             eprintln!(
                 "pergola: rects shown={} framed={:?} screen={:?} raw={:?}",
@@ -1888,7 +1954,11 @@ impl Daemon {
         Ok(())
     }
 
-    fn arrange(&mut self) -> Result<String> {
+    /// Rebuild the tree as a balanced fractal layout of every window — docked
+    /// and floating — without pushing geometry. A command applies at once; a
+    /// reconcile has its own `apply` and must not flash an intermediate
+    /// layout on the way.
+    fn arrange_tree(&mut self) -> Result<String> {
         let mut panels: Vec<LayoutNode> = Vec::new();
         for node in self.file.doc.root.flatten() {
             if let LayoutNode::Panel(p) = node {
@@ -1906,12 +1976,52 @@ impl Daemon {
         self.replace_root(tree);
         self.file.doc.floating.clear();
         self.normalize_camera();
-        self.apply()?;
-        self.save()?;
         Ok(format!(
             "arranged {count} panels (depth {})",
             self.file.doc.root.nesting_depth()
         ))
+    }
+
+    fn arrange(&mut self) -> Result<String> {
+        let reply = self.arrange_tree()?;
+        self.apply()?;
+        self.save()?;
+        Ok(reply)
+    }
+
+    /// `auto-tile [off|new|all|toggle]`: keep the screen tiled by itself.
+    ///
+    /// The word is written to `config.json` before it is adopted, so a chord
+    /// that toggles it survives the next daemon restart — a mode a person set
+    /// with a key and lost on reboot would be the same surprise as any other
+    /// setting that forgets itself. Turning it on tiles at once: the switch
+    /// then has an effect the person can see, and the screen it promises is the
+    /// screen it leaves.
+    fn auto_tile(&mut self, args: &[String]) -> Result<String> {
+        let Some(word) = args.first().map(|w| w.to_ascii_lowercase()) else {
+            return Ok(format!("auto-tile {}", self.config.auto_tile.word()));
+        };
+        let next = match word.as_str() {
+            "toggle" => match self.config.auto_tile {
+                AutoTile::Off => AutoTile::All,
+                _ => AutoTile::Off,
+            },
+            "off" | "false" | "none" | "never" => AutoTile::Off,
+            "new" => AutoTile::New,
+            "all" | "true" | "on" | "everything" => AutoTile::All,
+            other => anyhow::bail!(
+                "usage: pergola auto-tile [off|new|all|toggle] (got {other:?})"
+            ),
+        };
+        config::set_value_at(&config::config_path(), "auto_tile", next.word())?;
+        self.config.auto_tile = next;
+        match next {
+            AutoTile::Off => Ok("auto-tile off".to_string()),
+            _ => {
+                let arranged = self.arrange()?;
+                Ok(format!("auto-tile {} — {arranged}", next.word()))
+            }
+        }
     }
 
     fn float_all(&mut self) -> Result<String> {

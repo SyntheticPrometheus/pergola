@@ -133,10 +133,24 @@ Pergola's answers:
   to the increment grid **before** the frame is placed, so the tile the engine
   computed and the tile on screen agree.
 * `apply()` runs `snap_to_hints()` on every target.
+* A **minimum** is not a grid to snap to but a floor the layout has to plan
+  around: the window cannot be shrunk into a tile smaller than it, so the WM
+  grows it out of the tile and it lands over its neighbour (measured
+  2026-11-29: two Firefox windows at a 395 px tile with a 552 px minimum, one
+  of them 157 px off the right screen edge and across the terminal beside it).
+  `frame_minimum()` (minimum plus decorations) now reaches
+  `LayoutEngine::rects_with()`, which water-fills the split: every child gets
+  at least its floor and the leftover goes to the weights, so a floor three
+  levels down still constrains the split that divides it. When the floors
+  cannot all fit, the shares decide as before — a screen that cannot hold those
+  windows side by side cannot be tiled into honesty.
 * `scripts/health.sh` and `scripts/e2e.sh` both derive their geometry tolerance
   from the client's own increment rather than a fixed ±2, so the test measures
   the same thing the code promises. (An increment-blind tolerance is how the
   original e2e suite reported six false failures the moment snapping landed.)
+  The e2e now also maps a client whose minimum is 1200 px
+  (`scripts/xhelper.py minwin`), so a regression in the floor shows up as a
+  geometry drift, not as a quiet overlap.
 
 ### Multi-monitor and RandR — 132 issues
 

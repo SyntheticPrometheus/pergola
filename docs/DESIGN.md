@@ -268,11 +268,12 @@ is dropped (i3's `kill_timeout`), so a hung bar cannot pin memory either.
   tag laid out, a parked window mostly off the work area, the escape
   hatch, a restart and a `tag` record), settings help and a rejected value's
   notification, a ratio nudge chord, the workspace chords, a window on another
-  host desktop left where the WM put it, and a failed hotkey's notification —
-  219 assertions on xfwm4 (green) and 215–217 on openbox (green in 7 consecutive
-  runs, 2026-11-24; `scripts/e2e-soak.sh --wm openbox` is the repetition the
-  1.0.0 gate asks for, because the count moves with the tree rather than being a
-  constant). Openbox runs the same suite and skips the drop-frame assertions
+  host desktop left where the WM put it, a failed hotkey's notification, and
+  auto-tiling (the chord, its persistence, a window opening and one closing, the
+  mode off) with a tile that reserves a 1200 px minimum — 234 assertions on
+  xfwm4 (green) and 232 on openbox (green, 2026-11-30; `scripts/e2e-soak.sh --wm
+  openbox` is the repetition the 1.0.0 gate asks for, because the count moves
+  with the tree rather than being a constant). Openbox runs the same suite and skips the drop-frame assertions
   because it coalesces a drag into one `ConfigureNotify` (a WM capability, not a
   tolerance), and its tree can hold a different number of tiles, so the geometry
   count is not identical. The event-stream block

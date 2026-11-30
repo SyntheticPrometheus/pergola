@@ -251,6 +251,7 @@ const DAEMON_COMMANDS: &[&str] = &[
     "dock",
     "float",
     "arrange",
+    "auto-tile",
     "float-all",
     "gap",
     "ratio",
@@ -500,37 +501,11 @@ fn config_report(args: &[String]) -> Result<()> {
         println!(
             "  {:<14} {:<26} ({})",
             key,
-            config_value(&report.config, key),
+            config::value_text(&report.config, key),
             report.source_of(key)
         );
     }
     Ok(())
-}
-
-fn config_value(config: &config::Config, key: &str) -> String {
-    match key {
-        "gap" => format!("{}", config.gap),
-        "minimum_share" => format!("{}", config.minimum_share),
-        "auto_dock" => match config.auto_dock {
-            config::AutoDock::Off => "off".to_string(),
-            config::AutoDock::New => "new".to_string(),
-            config::AutoDock::All => "all".to_string(),
-        },
-        "overlay" => config.overlay.to_string(),
-        "dim" => format!("{}", config.dim),
-        "desktop_share" => format!("{}", config.desktop_share),
-        "terminal" => config.terminal.clone(),
-        "hotkeys" => config.hotkeys.to_string(),
-        "edge_dock" => config.edge_dock.to_string(),
-        "bindings" => {
-            if config.bindings.is_empty() {
-                "{}".to_string()
-            } else {
-                format!("{} command(s)", config.bindings.len())
-            }
-        }
-        other => format!("<{other}>"),
-    }
 }
 
 fn print_help() {
@@ -555,6 +530,8 @@ LAYOUT
   dock <left|right|up|down> [--window ID] [--target ID]
   float [--window ID]
   arrange                        tile every window into a balanced fractal tree
+  auto-tile [off|new|all|toggle]  keep the screen tiled by itself: re-arrange
+                                 when a window opens (new) or closes too (all)
   float-all                      return every window to the desktop layer
   split-terminal                 split the focused window with a new terminal
   gap <pixels>                   change the gap between tiles

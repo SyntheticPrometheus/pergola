@@ -16,7 +16,7 @@ pub use command::{Command, SettingsPane};
 pub use document::{
     fractal_tree, FloatingWindow, LayoutDocument, LayoutFile, PergolaMeta, SeatRecord, Tag,
 };
-pub use engine::{GapHandle, LayoutEngine};
+pub use engine::{GapHandle, LayoutEngine, Minimums};
 pub use history::History;
 pub use geom::{Axis, Direction, IRect, Rect, Size};
 pub use node::{normalize_weights, Desktop, LayoutError, LayoutNode, Panel, Split};

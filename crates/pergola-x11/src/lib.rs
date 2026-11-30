@@ -102,6 +102,32 @@ pub fn snap_client_size(available: i32, base: i32, inc: i32, min: i32, max: i32)
     size.max(1)
 }
 
+/// The smallest *frame* a window can be drawn at: its client minimum plus the
+/// decorations the WM adds around it. `None` when the client asks for no
+/// minimum at all (most windows), which is the same as "the tile decides".
+///
+/// The tiler needs the frame, not the client: a tile is a frame, so laying out
+/// `min_w` pixels for a window with a title bar would still hand it a tile it
+/// cannot shrink into — and the WM answers that by growing the window over its
+/// neighbour.
+pub fn frame_minimum(hints: SizeHints, extents: (i32, i32, i32, i32)) -> Option<(f64, f64)> {
+    if hints.min_w <= 0 && hints.min_h <= 0 {
+        return None;
+    }
+    let (l, r, t, b) = extents;
+    let w = if hints.min_w > 0 {
+        (hints.min_w + l + r) as f64
+    } else {
+        0.0
+    };
+    let h = if hints.min_h > 0 {
+        (hints.min_h + t + b) as f64
+    } else {
+        0.0
+    };
+    Some((w, h))
+}
+
 /// Snap a frame rectangle so its client area fits the client's size grid.
 /// The frame origin is kept, so the leftover pixels appear at the tile's right
 /// or bottom edge, where the next tile starts.
@@ -1272,6 +1298,9 @@ pub fn binding_plan() -> Vec<(&'static str, Vec<&'static str>)> {
         ("toggle-desktop", vec!["Ctrl+Alt+d", "Super+d"]),
         ("split-terminal", vec!["Ctrl+Alt+n", "Super+n"]),
         ("arrange", vec!["Ctrl+Alt+a", "Super+a"]),
+        // Next to `arrange`, one modifier further: the chord tiles the screen
+        // once, this one makes it happen by itself.
+        ("auto-tile toggle", vec!["Ctrl+Alt+Shift+a", "Super+Shift+a"]),
         ("float-all", vec!["Ctrl+Alt+f", "Super+f"]),
         ("overlay", vec!["Ctrl+Alt+o", "Super+o"]),
         // A layout change can be undone; the camera's back/forward is not that.
@@ -1659,6 +1688,34 @@ mod tests {
     fn snap_to_hints_is_identity_without_increments() {
         let frame = IRect::new(0, 0, 101, 77);
         assert_eq!(snap_to_hints(frame, SizeHints::default(), (0, 0, 0, 0)), frame);
+    }
+
+    #[test]
+    fn frame_minimum_adds_the_decorations_to_the_client_minimum() {
+        let hints = SizeHints {
+            min_w: 552,
+            min_h: 172,
+            ..SizeHints::default()
+        };
+        // A window with no decorations (a client-side GTK window) asks for its
+        // own size; the same hints under a 6 px title bar ask for more.
+        assert_eq!(frame_minimum(hints, (0, 0, 0, 0)), Some((552.0, 172.0)));
+        assert_eq!(frame_minimum(hints, (5, 5, 24, 2)), Some((562.0, 198.0)));
+    }
+
+    #[test]
+    fn frame_minimum_is_none_without_a_minimum() {
+        assert_eq!(frame_minimum(SizeHints::default(), (5, 5, 24, 2)), None);
+        // An increment grid alone is not a minimum: the client snaps to it
+        // inside whatever tile it is given.
+        let grid = SizeHints {
+            base_w: 17,
+            base_h: 2,
+            inc_w: 9,
+            inc_h: 20,
+            ..SizeHints::default()
+        };
+        assert_eq!(frame_minimum(grid, (0, 0, 0, 0)), None);
     }
 
     #[test]

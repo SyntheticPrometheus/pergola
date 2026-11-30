@@ -65,6 +65,7 @@ so the same chord works whatever the split's current size is.
 | Previous tab | `tab-prev` | `Ctrl+Alt+Page_Up` | `Super+Page_Up` |
 | Undo the last layout change | `undo` | `Ctrl+Alt+z` | `Super+z` |
 | Arrange all windows | `arrange` | `Ctrl+Alt+a` | `Super+a` |
+| Turn auto-tiling on or off | `auto-tile toggle` | `Ctrl+Alt+Shift+a` | `Super+Shift+a` |
 | Float every docked window | `float-all` | `Ctrl+Alt+f` | `Super+f` |
 | Toggle the tree overlay | `overlay` | `Ctrl+Alt+o` | `Super+o` |
 | Split with a new terminal | `split-terminal` | `Ctrl+Alt+n` | `Super+n` |

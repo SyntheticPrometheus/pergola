@@ -7,7 +7,62 @@ one that is not blocked.
 The agenda (`pi-agenda show`) works this list — `pergola-dev` every 2d, `pergola-gate` every 14d
 and the soak/e2e checks; closing an item here means committing code, tests and a CHANGELOG line.
 
+## Open
+
+### `arrange` picks the split axis by window minimums, not by habit
+
+Docking and `arrange` now reserve each window's `WM_NORMAL_HINTS` minimum, so a tile is never
+handed less than its window can shrink to (measured 2026-11-29: six windows on 1600 px, two
+Firefox at 552 px each, zero overlaps and every tile inside the work area). The *shape* is still
+chosen by the fractal tree's fixed X/Y alternation, so the minimums pay for themselves out of a
+neighbour: the live six-window desktop ends with a 239 px terminal column beside a 1110 px one.
+That is honest but ugly — the two 552 px Firefox windows could stand in a column of their own
+instead of forcing their siblings narrow.
+
+**Done when** `arrange` chooses each split's axis from the frame it has and the floors it must
+place (split on the axis whose floors fit, fall back to alternation when neither does), a unit
+test pins a two-tall-minimum case that the alternating tree crushed, and `scripts/e2e.sh`'s
+minimum-size assertion still passes on xfwm4 and openbox with no tile narrower than its window's
+minimum. No regression in the existing shape tests: an arrangement with no binding floor must be
+byte-identical to today's.
+
 ## Done
+
+### A tile is never smaller than its window can be drawn (0.5.0-dev)
+
+The layout divided space by weights alone, so a window with a large
+`WM_NORMAL_HINTS` minimum was handed a tile it could not shrink into and the WM
+grew it out of the tile, over its neighbour and past the screen edge (measured
+2026-11-29: a second Firefox at a 395 px tile with a 552 px minimum, 157 px off
+the right edge and across the terminal beside it; `pi-tile grid` reported the
+squat as "did not take its tile (frame 552x434, wanted 395x434)").
+`frame_minimum()` (client minimum plus decorations) now reaches
+`LayoutEngine::rects_with()`, which water-fills each split: a child under its
+floor is pinned there and the space it needs comes out of the siblings, and
+`minimum_along()` carries a floor up through nested splits so the split three
+levels up reserves it. `pergola rects`, `apply` and the pointer's gap bands all
+read the same constrained layout. Unit tests: `a_tile_is_never_smaller_than_its_window_minimum`,
+`a_nested_floor_reaches_the_split_that_divides_it`,
+`a_cross_axis_floor_belongs_to_the_whole_group`,
+`floors_that_cannot_fit_fall_back_to_the_weights`, plus `frame_minimum`'s two.
+The e2e maps a real 1200 px-minimum client (`scripts/xhelper.py minwin`) and
+asserts the tile reserves it and every frame then matches its tile: xfwm4
+234/234 and openbox 232/232 on 2026-11-30. Live check on the real desktop:
+six windows including two Firefox, zero overlaps, both Firefox frames at their
+552 px minimum inside 552 px tiles.
+
+### Auto-tiling: the screen keeps itself tiled, on a chord (0.5.0-dev)
+
+The `auto_tile` key (`off` default, `new`, `all`) re-arranges the whole document
+when a window opens (`new`) or also when one closes (`all`), so a new window is
+never left floating over the others and the shares do not stay lopsided after a
+close. `pergola auto-tile [off|new|all|toggle]` writes the key to `config.json`
+(a mode set from the chord survives a restart) and arranges once when it turns
+on; `Ctrl+Alt+Shift+a` toggles it, one modifier from `arrange`'s `Ctrl+Alt+a`.
+The mode table, the config round-trip and the settings row are unit-tested, and
+the e2e presses the real chord: the mode reaches `config.json`, a window that
+opens is tiled with no overlap against the X server's own frames, a window that
+closes leaves the screen tiled, and with the mode off a new window floats again.
 
 ### The queue can say it is empty, so a pass is not spent on nothing (0.5.0-dev)
 

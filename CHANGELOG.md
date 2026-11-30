@@ -7,6 +7,36 @@ All notable changes to Pergola. Format follows the versioning rules in
 
 ### Added
 
+* **Auto-tiling: the screen keeps itself tiled.** The new `auto_tile` key is
+  `off` (default), `new` or `all`. `new` re-arranges every window into a balanced
+  layout whenever one opens, so a new window never arrives floating on top of
+  the others; `all` also re-arranges when one closes, so the remaining shares
+  stay even rather than only the hole collapsing. It is deliberately not
+  `auto_dock`: docking inserts one window beside the focused tile, auto-tiling
+  rebuilds the layout, and the two keys share their three words and their old
+  `true`/`false` spelling through one parser (`AutoTile` reads `AutoDock`'s
+  reader, so the two can never drift apart). `pergola auto-tile
+  [off|new|all|toggle]` writes the key to `config.json` — a mode set from a chord
+  survives a restart — and arranges once when it turns on, so the switch has a
+  visible effect. The chord is `Ctrl+Alt+Shift+a`, one modifier from `arrange`'s
+  `Ctrl+Alt+a`. Unit tests pin the mode table, the config round-trip and the
+  settings row.
+
+* **A tile is never laid out smaller than its window can be drawn.** `arrange`,
+  `dock` and every other layout now read `WM_NORMAL_HINTS` and reserve each
+  window's minimum (plus its decorations) before dividing the space: the split
+  water-fills by weight, pins any child that comes up short at its floor and
+  gives the freed space to the rest, and a minimum three levels down reaches the
+  split that divides it. Before this, a window with a large minimum was given a
+  tile it could not shrink into, so the WM grew it over its neighbour and past
+  the screen edge (measured 2026-11-29: a second Firefox at a 395 px tile with a
+  552 px minimum, 157 px off the right edge and over the terminal beside it).
+  When the floors cannot all fit, the weights decide as before — the honest
+  report of a screen that cannot hold those windows side by side. The pointer's
+  gap bands, `pergola rects` and every other consumer use the same constrained
+  layout, so what is drawn, what is grabbed and what `pi-tile` verifies cannot
+  disagree.
+
 * **Workspaces one key away.** `{"tags": true}` adds the nine workspace chords
   to the default plan: `Super+1`…`9` (first choice `Ctrl+Alt+1`…`9`) switch to
   `tag-view 1`…`9`, and `Super+Shift+n` moves the focused window onto workspace

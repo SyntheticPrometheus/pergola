@@ -248,6 +248,7 @@ to `Super` for that command and reports it at startup.
 | `Ctrl+Alt+D` | toggle-desktop |
 | `Ctrl+Alt+N` | split-terminal |
 | `Ctrl+Alt+A` | arrange |
+| `Ctrl+Alt+Shift+A` | **auto-tile on/off** (keep the screen tiled by itself) |
 | `Ctrl+Alt+F` | float-all |
 | `Ctrl+Alt+O` | overlay |
 | `Ctrl+Alt+Z` | **undo the last layout change** |
@@ -303,6 +304,7 @@ the edge behaviour off if a drag should never tile.
 | `gap` | `6.0` | pixels between tiles and width of the overlay divider |
 | `minimum_share` | `0.05` | smallest fraction a tile can be squeezed to |
 | `auto_dock` | `"off"` | `off`, `new` or `all`: whether a new window is docked (`new` after startup, `all` including the session it found); the old `true`/`false` still parses |
+| `auto_tile` | `"off"` | `off`, `new` or `all`: keep the screen tiled by itself — `new` re-arranges when a window opens, `all` also when one closes. `Ctrl+Alt+Shift+A` toggles it and the choice is written to this file |
 | `overlay` | `false` | draw the split lines and viewport frame, plus a dim layer under them when a compositor is running |
 | `dim` | `0.4` | strength of the overlay's dim layer, `0` (off) to `0.9`; only used with a compositor. At `0` the split lines are drawn 4 px wide instead of 2, so the boundary still reads without a dim layer |
 | `tags` | `false` | bind `Super+1`…`9` (and `Ctrl+Alt+1`…`9`) to the nine named workspaces, plus `Super+Shift+n` to move the focused window onto one. `on`/`off` |
