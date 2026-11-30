@@ -830,7 +830,23 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("pergola-config-test-{}-{name}", std::process::id()));
+        // A fixture dir outlives the test unless something deletes it: this helper removed its own
+        // dir only when it started, so a killed or panicking run left one behind per test — 154 of
+        // them after seven runs on 2026-11-29, and only a reaper noticed. The pid in the name is
+        // the evidence: a name whose process is gone is orphaned, so sweep those before creating.
+        let tmp = std::env::temp_dir();
+        if let Ok(entries) = std::fs::read_dir(&tmp) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let Some(rest) = name.strip_prefix("pergola-config-test-") else { continue };
+                let pid = rest.split('-').next().unwrap_or("");
+                if !pid.is_empty() && !std::path::Path::new("/proc").join(pid).exists() {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
+            }
+        }
+        let dir = tmp.join(format!("pergola-config-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("config.json")
