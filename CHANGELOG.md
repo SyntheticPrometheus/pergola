@@ -281,6 +281,20 @@ text and the "never write an invalid value" rule are unchanged.
 
 ### Changed
 
+* **A split takes the axis its floors fit, not only the one the tree handed
+  it.** The balanced tree alternates X/Y by depth and knew nothing about
+  `WM_NORMAL_HINTS`, so a group could be given an axis it could not honour: two
+  windows with a 700 px minimum standing side by side in a 1000 px frame each
+  got 497 px, the WM grew both and one covered the other. `LayoutEngine::place`
+  now asks `fitting_axis()` first — the declared axis when the group's floors fit
+  there (no floor at all is a fit, so a layout with no binding floor is
+  byte-identical to before), the other axis when only that fits and it has floors
+  to place, and the declared axis when neither does (the weights then decide and
+  the WM clamps, as before). `minimum_along` no longer reports a bare gap sum for
+  a subtree with no floors, which would otherwise have read as a requirement.
+  Unit test `a_split_takes_the_axis_its_floors_fit` pins the crushed case
+  (497 px tiles under two 700 px floors become two 1000x297 tiles);
+
 * **A panel keeps a unique id when X11 reuses a closed window's id (PR #3,
   Etothetaui).** The panel id is `p-<hex window id>`, and a tab group in the
   document can outlive the window whose id it was named after: a new client

@@ -208,7 +208,8 @@ impl LayoutEngine {
             .map(|i| s.weights.get(i).copied().unwrap_or(0.0))
             .collect();
         let visible = weights.iter().filter(|w| **w > 0.0).count();
-        let total = match s.axis {
+        let axis = self.fitting_axis(s, frame, visible, minimums);
+        let total = match axis {
             Axis::X => frame.w,
             Axis::Y => frame.h,
         };
@@ -216,17 +217,17 @@ impl LayoutEngine {
         let floors: Vec<f64> = s
             .children
             .iter()
-            .map(|child| self.minimum_along(child, s.axis, minimums))
+            .map(|child| self.minimum_along(child, axis, minimums))
             .collect();
         let lengths = self.lengths(&weights, &floors, usable);
-        let mut cursor = match s.axis {
+        let mut cursor = match axis {
             Axis::X => frame.x,
             Axis::Y => frame.y,
         };
         let mut placed = 0;
         for (i, child) in s.children.iter().enumerate() {
             let length = lengths[i];
-            let child_frame = match s.axis {
+            let child_frame = match axis {
                 Axis::X => Rect::new(cursor, frame.y, length, frame.h),
                 Axis::Y => Rect::new(frame.x, cursor, frame.w, length),
             };
@@ -247,6 +248,49 @@ impl LayoutEngine {
     /// add up (gaps included); across it they share one length, so the largest
     /// floor wins. This is what lets a floor be honoured three levels down: the
     /// parent reserves the whole subtree's minimum before dividing the rest.
+    /// The axis this split can actually place its floors on: the declared one
+    /// when its floors fit there, the other one when only that fits, and the
+    /// declared one when neither does (the floors then come out of the weights).
+    ///
+    /// The balanced tree alternates X/Y by depth, so a group can be handed a
+    /// axis it cannot honour: two tall-minimum windows split side by side in a
+    /// short frame squeeze both below their floors, while stacked they fit.
+    fn fitting_axis(&self, s: &Split, frame: Rect, visible: usize, minimums: &Minimums) -> Axis {
+        let length = |axis: Axis| match axis {
+            Axis::X => frame.w,
+            Axis::Y => frame.h,
+        };
+        let usable = |axis: Axis| {
+            (length(axis) - self.gap * (visible.saturating_sub(1)) as f64).max(0.0)
+        };
+        let needed = |axis: Axis| -> f64 {
+            s.children
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| s.weights.get(*i).copied().unwrap_or(0.0) > 0.0)
+                .map(|(_, child)| self.minimum_along(child, axis, minimums))
+                .sum()
+        };
+        // No floor on the declared axis is a fit: nothing binds, so the weights
+        // decide exactly as they did before the floors were known.
+        let here = needed(s.axis);
+        if here <= usable(s.axis) {
+            return s.axis;
+        }
+        let other = match s.axis {
+            Axis::X => Axis::Y,
+            Axis::Y => Axis::X,
+        };
+        let there = needed(other);
+        // A flip onto an axis with no floors buys nothing: it would only move the
+        // arithmetic away from the shape the tree asked for.
+        if there > 0.0 && there <= usable(other) {
+            other
+        } else {
+            s.axis
+        }
+    }
+
     fn minimum_along(&self, node: &LayoutNode, axis: Axis, minimums: &Minimums) -> f64 {
         match node {
             LayoutNode::Panel(p) => minimums
@@ -267,7 +311,14 @@ impl LayoutEngine {
                     most = most.max(floor);
                 }
                 if s.axis == axis {
-                    sum + self.gap * (count.saturating_sub(1)) as f64
+                    // A subtree with no floor needs no space reserved for its
+                    // gaps either: a bare gap sum would read as a requirement in
+                    // `fitting_axis` and flip a split that has nothing to place.
+                    if sum > 0.0 {
+                        sum + self.gap * (count.saturating_sub(1)) as f64
+                    } else {
+                        0.0
+                    }
                 } else {
                     most
                 }
@@ -1302,6 +1353,29 @@ mod tests {
     /// When the floors cannot all fit, no arrangement honours them. The weights
     /// must still fill the frame exactly: overflowing tiles would overlap *and*
     /// leave the screen, and the WM clamps one window either way.
+    /// The alternating tree can hand a group an axis its floors do not fit: two
+    /// tall-minimum windows side by side in a short frame come out under their
+    /// floors and the WM grows one over the other. Stacked they fit, so the
+    /// split takes the axis the frame and the floors allow.
+    #[test]
+    fn a_split_takes_the_axis_its_floors_fit() {
+        let e = LayoutEngine::new(6.0, 0.05);
+        let tree = LayoutNode::split("root", Axis::X, vec![panel("a"), panel("b")]);
+        // 700 px wide each cannot stand side by side in 1000 px, but 250 px
+        // tall each stacks inside 600 px.
+        let mins = floors(&[("a", 700.0, 250.0), ("b", 700.0, 250.0)]);
+        let x_only = e.rects(&tree, frame());
+        assert!(rect_of(&x_only, "p-a").w < 700.0, "the alternating shape was not the crushed one");
+        let r = e.rects_with(&tree, frame(), &mins);
+        let a = rect_of(&r, "p-a");
+        let b = rect_of(&r, "p-b");
+        assert!(a.w >= 700.0 && b.w >= 700.0, "a split on the floorless axis: {} / {}", a.w, b.w);
+        assert!(a.h >= 250.0 - 1e-9 && b.h >= 250.0 - 1e-9, "{} / {}", a.h, b.h);
+        assert!((a.x - b.x).abs() < 1e-9, "the split did not stack");
+        assert!(a.max_y() <= b.y + 1e-9, "the tiles overlap");
+        assert!((a.h + b.h + 6.0 - frame().h).abs() < 1e-6, "the split stopped filling its frame");
+    }
+
     #[test]
     fn floors_that_cannot_fit_fall_back_to_the_weights() {
         let e = LayoutEngine::new(6.0, 0.05);

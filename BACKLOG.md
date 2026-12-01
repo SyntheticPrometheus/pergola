@@ -9,22 +9,22 @@ and the soak/e2e checks; closing an item here means committing code, tests and a
 
 ## Open
 
-### `arrange` picks the split axis by window minimums, not by habit
+### A split takes the axis its floors fit (0.5.0-dev)
 
-Docking and `arrange` now reserve each window's `WM_NORMAL_HINTS` minimum, so a tile is never
-handed less than its window can shrink to (measured 2026-11-29: six windows on 1600 px, two
-Firefox at 552 px each, zero overlaps and every tile inside the work area). The *shape* is still
-chosen by the fractal tree's fixed X/Y alternation, so the minimums pay for themselves out of a
-neighbour: the live six-window desktop ends with a 239 px terminal column beside a 1110 px one.
-That is honest but ugly — the two 552 px Firefox windows could stand in a column of their own
-instead of forcing their siblings narrow.
-
-**Done when** `arrange` chooses each split's axis from the frame it has and the floors it must
-place (split on the axis whose floors fit, fall back to alternation when neither does), a unit
-test pins a two-tall-minimum case that the alternating tree crushed, and `scripts/e2e.sh`'s
-minimum-size assertion still passes on xfwm4 and openbox with no tile narrower than its window's
-minimum. No regression in the existing shape tests: an arrangement with no binding floor must be
-byte-identical to today's.
+The balanced tree alternates X/Y by depth, so a group could be handed an axis
+its windows could not be drawn on: two windows with a 700 px minimum split
+side by side in a 1000 px frame got 497 px each, the WM grew both, and one
+covered the other. `LayoutEngine::place` now calls `fitting_axis()`, which keeps
+the declared axis when the group's floors fit along it — no floor at all being a
+fit, so a layout with no binding floor is byte-identical to the old one — takes
+the other axis when only that one fits and it has floors to place, and otherwise
+falls back to the declared axis so the weights still fill the frame exactly.
+`minimum_along` also stops reporting a bare gap sum for a floorless subtree,
+which the new choice would have read as a requirement. Measured 2026-12-01: unit
+test `a_split_takes_the_axis_its_floors_fit` (497 px tiles whose windows need
+700 become two 1000x297 tiles, frame filled, no overlap), the whole workspace
+suite 151/151, and `scripts/e2e.sh` 238/238 on xfwm4 and 236/236 on openbox with
+the minimum-size assertion intact.
 
 ## Done
 
