@@ -7,6 +7,30 @@ Arguments are read left to right. A window id is decimal or `0x` hexadecimal. A
 command containing spaces must be quoted when bound: `pergola bind "gap 12"
 Super+9`. `--socket PATH` before the command points the client at another daemon.
 
+## Frozen interfaces
+
+The 1.0.0 command surface is **frozen**. Command names, their arguments, the exit
+status (0 success, 1 refusal) and the result and error prose on this page are a
+compatibility promise for every 1.x release: a script written against 1.0.0 keeps
+working on a later 1.x. A 1.x release may add a command, an optional flag or a new
+field, but it does not rename, remove or change the meaning of an existing one; a
+breaking change waits for 2.0 and a major version with it.
+
+The same promise covers the two on-disk formats and the socket API:
+
+* `layout.json` is **version 2** and stays version 2 across 1.x. A 1.0.0 file
+  loads in every later 1.x and a 1.x daemon writes only fields this page or
+  `docs/API-REFERENCE.md` documents.
+* `config.json` keeps its documented keys and their meaning; a key added in a
+  later 1.x is optional and has a default, so an older file still loads.
+* The Unix-socket request/response envelope in `docs/API-REFERENCE.md` §4 is
+  stable for 1.x, so a status-bar client or script that speaks it now keeps
+  working.
+
+What is *not* frozen: internal Rust APIs (the crates are versioned with the
+binary), the palette's wording, and any experimental command marked as such.
+`docs/VERSIONING.md` defines the gate these promises are measured against.
+
 ## Camera
 
 Camera commands change the viewport, not the tree. They are undoable, and the

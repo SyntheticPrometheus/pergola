@@ -413,7 +413,121 @@ FRAMED=$(json_field 'd["camera"]["framed"]')
 [ -n "$FRAMED" ] && ok "camera restored to $FRAMED" || bad "camera not restored"
 
 say
-say "5. arrange / gap / float-all"
+say "5. command surface: zoom-in, frame-desktop, toggle-desktop, save, doctor, split-terminal"
+# zoom-in is the inverse of the zoom-out above and the pair is what the gate
+# named: from the root it must move one level in, not stay put, and it must
+# turn the overlay off (`everything` left it on).
+P everything >/dev/null
+ROOT_ID=$(json_field 'd["doc"]["root"]["id"]')
+P zoom-in >/dev/null || fail "zoom-in"
+ZOOM_IN=$(json_field 'd["camera"]["framed"]')
+if [ "$ZOOM_IN" != "$ROOT_ID" ]; then
+  ok "zoom-in moves from the root to $ZOOM_IN"
+else
+  bad "zoom-in did not move from the root ($ROOT_ID)"
+fi
+check_eq "off" "$(P status | sed -n 's/.*overlay \(on\|off\).*/\1/p')" "zoom-in turns the overlay off"
+P zoom-out >/dev/null || fail "zoom-out after zoom-in"
+check_eq "$ROOT_ID" "$(json_field 'd["camera"]["framed"]')" "zoom-out returns to the root"
+
+# frame-desktop is a camera toggle: the desktop layer, then the whole tree.
+P frame-desktop >/dev/null || fail "frame-desktop"
+check_eq "desktop" "$(json_field 'd["camera"]["framed"]')" "frame-desktop frames the desktop layer"
+P frame-desktop >/dev/null || fail "frame-desktop again"
+check_eq "$ROOT_ID" "$(json_field 'd["camera"]["framed"]')" "frame-desktop again frames the whole tree"
+
+# toggle-desktop hides the floating layer: the window leaves the screen and
+# comes back to the same rectangle on the next toggle. Both measured WMs clamp
+# a parked window to a sliver at the edge, so assert "moved down by more than a
+# tile" and an exact restore, never an off-screen coordinate.
+FG_BEFORE=$(frame_geom "$W3")
+read -r _ TOGGLE_Y _ _ <<<"$FG_BEFORE"
+P toggle-desktop >/dev/null || fail "toggle-desktop"
+TOGGLE_DOWN=""
+for _ in $(seq 1 30); do
+  read -r _ TOGGLE_DOWN _ _ <<<"$(frame_geom "$W3")"
+  [ -n "${TOGGLE_DOWN:-}" ] && [ "$TOGGLE_DOWN" -gt $((TOGGLE_Y + 100)) ] && break
+  sleep 0.1
+done
+if [ -n "${TOGGLE_DOWN:-}" ] && [ "$TOGGLE_DOWN" -gt $((TOGGLE_Y + 100)) ]; then
+  ok "toggle-desktop parks the floating window ($TOGGLE_Y -> $TOGGLE_DOWN)"
+else
+  bad "toggle-desktop did not move the floating window (y=$TOGGLE_Y, got [${TOGGLE_DOWN:-<gone>}])"
+fi
+P toggle-desktop >/dev/null || fail "toggle-desktop again"
+TOGGLE_BACK=""
+for _ in $(seq 1 30); do
+  read -r _ TOGGLE_BACK _ _ <<<"$(frame_geom "$W3")"
+  [ -n "${TOGGLE_BACK:-}" ] && [ "$TOGGLE_BACK" -le $((TOGGLE_Y + 3)) ] && break
+  sleep 0.1
+done
+check_near "$TOGGLE_Y" "${TOGGLE_BACK:-}" 3 "toggle-desktop restores the floating window"
+
+# save writes the current document atomically and names the path; the file must
+# hold the tree the daemon shows, at layout version 2.
+LAYOUT="$XDG_STATE_HOME/pergola/layout.json"
+SAVE_OUT=$(P save 2>&1) || fail "save"
+case "$SAVE_OUT" in
+  "saved $LAYOUT") ok "save writes $LAYOUT" ;;
+  *) bad "save said [$SAVE_OUT], expected [saved $LAYOUT]" ;;
+esac
+P tree > "$TMP/tree-for-save.json"
+if python3 - "$LAYOUT" "$TMP/tree-for-save.json" <<'PY'
+import json, sys
+saved = json.load(open(sys.argv[1]))
+live = json.load(open(sys.argv[2]))
+assert saved["version"] == 2, saved.get("version")
+assert json.dumps(saved["doc"]["root"], sort_keys=True) == json.dumps(live["doc"]["root"], sort_keys=True)
+PY
+then ok "the saved layout is version 2 and matches the live tree"
+else bad "the saved layout does not match the live tree"
+fi
+
+# doctor is the local probe a support report uses; under the test WM it must
+# name that WM and count the clients, not fall back to "unknown".
+DOCTOR=$("$BIN" doctor 2>&1)
+if printf '%s\n' "$DOCTOR" | grep -qi "running WM:.*$WM"; then
+  ok "doctor names the running $WM"
+else
+  bad "doctor did not name the running $WM: $(printf '%s' "$DOCTOR" | tr '\n' ' ')"
+fi
+if printf '%s\n' "$DOCTOR" | grep -q '^EWMH client list: [1-9]'; then
+  ok "doctor counts the EWMH clients"
+else
+  bad "doctor reported no EWMH clients"
+fi
+
+# split-terminal: the focused tile gets a new terminal beside it. It is the only
+# command that spawns a client, so it is also the one that proves the
+# adopt-and-insert path against a real desktop.
+xdotool windowactivate "$W1" >/dev/null 2>&1; sleep 0.4
+DOCKED_BEFORE=$(P list | grep -c '^docked')
+SPLIT_OUT=$(P split-terminal 2>&1) || fail "split-terminal"
+case "$SPLIT_OUT" in
+  "split with "*) ok "split-terminal opened a terminal ($SPLIT_OUT)" ;;
+  *) bad "split-terminal said [$SPLIT_OUT]" ;;
+esac
+NEW_WIN=$(printf '%s' "$SPLIT_OUT" | sed -n 's/.*(\(0x[0-9a-f]*\)).*/\1/p')
+# `pergola list` prints ids zero-padded to eight digits; the reply does not, so
+# compare the significant digits.
+NEW_HEX=${NEW_WIN#0x}
+if [ -n "$NEW_HEX" ] && P list | grep -qi "^docked[[:space:]]\+0x0*$NEW_HEX"; then
+  ok "the new terminal is a docked tile"
+else
+  bad "the new terminal ${NEW_WIN:-<none>} was not adopted as a docked tile"
+fi
+check_eq "$((DOCKED_BEFORE + 1))" "$(P list | grep -c '^docked')" "split-terminal adds one docked tile"
+# Close the fixture by its X window so the rest of the suite sees the tile count
+# it expected; the daemon handles a closed client like any other.
+[ -n "$NEW_WIN" ] && xdotool windowkill "$NEW_WIN" >/dev/null 2>&1
+for _ in $(seq 1 30); do
+  P list | grep -qi "^docked[[:space:]]\+0x0*$NEW_HEX" || break
+  sleep 0.1
+done
+check_eq "$DOCKED_BEFORE" "$(P list | grep -c '^docked')" "a closed terminal leaves the tree"
+
+say
+say "6. arrange / gap / float-all"
 P arrange >/dev/null || fail "arrange"
 sleep 0.3
 check_geometry "after arrange"
@@ -546,7 +660,7 @@ P arrange >/dev/null 2>&1
 sleep 0.3
 
 say
-say "6. persistence across a daemon restart"
+say "7. persistence across a daemon restart"
 P arrange >/dev/null; sleep 0.2
 BEFORE=$(json_field 'json.dumps(d["doc"]["root"], sort_keys=True)')
 P stop >/dev/null 2>&1
@@ -559,7 +673,7 @@ sleep 0.3
 check_geometry "after restart"
 
 say
-say "7. overlay and hotkeys"
+say "8. overlay and hotkeys"
 P overlay on >/dev/null || fail "overlay on"
 sleep 0.3
 check_eq "on" "$(P status | sed -n 's/.*overlay \(on\|off\).*/\1/p')" "overlay is on"
@@ -663,7 +777,7 @@ kill "$COMPOSITOR" 2>/dev/null
 wait "$COMPOSITOR" 2>/dev/null
 
 say
-say "8. keyboard and mouse tiling"
+say "9. keyboard and mouse tiling"
 P float-all >/dev/null
 # float-all is a transition, not a request the daemon can answer in one pass:
 # under load it can still be undocking when the next assertion counts panels.
@@ -920,7 +1034,7 @@ for _ in $(seq 1 20); do P undo >/dev/null 2>&1; done
 if P undo | grep -c 'nothing to undo' >/dev/null; then ok "undo with an empty history says so"; else bad "undo did not report an empty history"; fi
 
 say
-say "9. config validation and error paths"
+say "10. config validation and error paths"
 if "$BIN" --socket "$SOCK" dock sideways >/dev/null 2>&1; then bad "a bad edge is rejected"; else ok "a bad edge is rejected"; fi
 if "$BIN" --socket "$SOCK" view 0 >/dev/null 2>&1; then bad "a bad view slot is rejected"; else ok "a bad view slot is rejected"; fi
 if "$BIN" sim --json | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null; then ok "sim --json is valid JSON"; else bad "sim --json is not valid JSON"; fi
@@ -1205,7 +1319,7 @@ fi
 printf '%s' '{}' > "$XDG_CONFIG_HOME/pergola/config.json"
 
 say
-say "10. tab groups"
+say "11. tab groups"
 # A tab group is one panel holding several windows: every view is mapped at the
 # panel rectangle and only the selected one is raised. The document model has
 # always supported this; before 0.4.0-dev nothing could create, switch or
@@ -1376,7 +1490,7 @@ else
 fi
 
 say
-say "11. event stream (pergola subscribe)"
+say "12. event stream (pergola subscribe)"
 # A status bar should not have to poll `pergola tree` and re-implement the diff:
 # the daemon pushes committed transitions, starting with a state snapshot so a
 # client that joins late is not blind (bspwm's startup gap).
@@ -1394,7 +1508,7 @@ else
 fi
 
 # The three transitions the backlog names, on a real window: undock, dock,
-# close. W2 is a tab view from section 10, so it starts docked; make sure of it
+# close. W2 is a tab view from section 11, so it starts docked; make sure of it
 # rather than assuming the reconcile under load.
 for _ in $(seq 1 20); do
   P list | grep -c "^docked.*$W2" >/dev/null && break
@@ -1488,7 +1602,7 @@ else
 fi
 
 say
-say "12. activation requests (_NET_ACTIVE_WINDOW)"
+say "13. activation requests (_NET_ACTIVE_WINDOW)"
 # A taskbar's "click to focus" is an EWMH `_NET_ACTIVE_WINDOW` client message to
 # the root window. The daemon only hears it because it selects the root's
 # substructure events; without a handler the click is a silent no-op, and a
@@ -1586,7 +1700,7 @@ else
 fi
 
 say
-say "13. named workspaces (tags)"
+say "14. named workspaces (tags)"
 # A named workspace owns a set of views; the active tag decides which views are
 # laid out, and a view on another tag stays in the document and keeps its tile,
 # so switching back is exact. This answers the survey's "there is no way to
@@ -1757,7 +1871,7 @@ fi
 check_geometry "after tag-remove"
 
 say
-say "14. workspaces one key away"
+say "15. workspaces one key away"
 # `tags: true` puts the nine workspace chords on the default plan, so a person
 # who has used any tiling desktop already knows the keys. The chords are pressed
 # for real: the assertions read the daemon's answer and the screen, not the
@@ -1875,7 +1989,7 @@ P tag-view all >/dev/null 2>&1; sleep 0.4
 check_geometry "after the workspace chords are released"
 
 say
-say "15. a window on another host desktop is left alone"
+say "16. a window on another host desktop is left alone"
 # The host WM's desktops are not pergola's tags: a window the user sends to
 # another desktop belongs to the WM there. `arrange` must not drag it back —
 # the measured `pi-tile --park` failure (#114) was exactly this. i3's workspaces
@@ -1920,7 +2034,7 @@ else
 fi
 
 say
-say "16. a failed hotkey action reaches a desktop notification"
+say "17. a failed hotkey action reaches a desktop notification"
 # A chord runs inside the daemon, where stderr goes to the journal — the one
 # place a person does not look. A command that fails (here: a dock edge the
 # daemon does not know) must still reach the person, so the daemon also sends
@@ -1942,7 +2056,7 @@ fi
 sleep 0.3
 
 say
-say "17. auto-tiling keeps the screen tiled by itself"
+say "18. auto-tiling keeps the screen tiled by itself"
 # The claim of the mode is geometric, so it is checked on the X server's own
 # frames, not on the daemon's bookkeeping: no tile may cover another. Floating
 # windows are excluded on purpose — overlapping is what floating is for — and so
@@ -2085,7 +2199,7 @@ sleep 0.5
 xdotool key "$TOGGLE"; sleep 0.5   # leave auto-tiling off, as it was found
 
 say
-say "18. screenshot"
+say "19. screenshot"
 import -window root "$TMP/shot.png" 2>/dev/null && cp "$TMP/shot.png" /tmp/pergola-e2e-shot.png && ok "screenshot at /tmp/pergola-e2e-shot.png"
 
 # Undo can restore a snapshot made before a window existed. The new window
@@ -2118,7 +2232,7 @@ kill "$NEW_TAG_PID" 2>/dev/null || true
 sleep 0.4
 
 say
-say "19. a lost display is a failure, and a stray daemon is replaced"
+say "20. a lost display is a failure, and a stray daemon is replaced"
 # INC-110 (bug #629): the daemon used to print "X connection lost" and exit 0, so
 # a unit with Restart=on-failure read a dead display as a clean shutdown and left
 # the desktop unmanaged; and a daemon left on the socket from an earlier session

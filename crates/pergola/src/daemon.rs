@@ -279,6 +279,10 @@ pub struct Daemon {
     /// while zoomed are screen-space, not world-space, so they must not be
     /// adopted back as the window's stored position.
     last_zoomed: bool,
+    /// True for the one apply of an explicit `frame-desktop`. The user asked to
+    /// frame the desktop layer, so normalize must not read that frame as the
+    /// stale "everything was empty" one it undoes below.
+    keep_desktop_framing: bool,
     running: bool,
     socket_path: PathBuf,
     layout_path: PathBuf,
@@ -376,6 +380,7 @@ impl Daemon {
             last_workarea: None,
             place_floating: true,
             last_zoomed: false,
+            keep_desktop_framing: false,
             running: true,
             socket_path: config::socket_path(),
             layout_path,
@@ -590,7 +595,7 @@ impl Daemon {
         );
         if self.camera.framed.is_empty()
             || shown.node(&self.camera.framed).is_none()
-            || (framed_desktop && has_panel)
+            || (framed_desktop && has_panel && !self.keep_desktop_framing)
         {
             self.camera.framed = shown.id().to_string();
         }
@@ -1315,13 +1320,26 @@ impl Daemon {
             .camera_action(focused.as_deref(), screen)
             .ok_or_else(|| anyhow!("'{}' is not a camera command", cmd.name()))?;
         let camera = Camera::new(self.engine);
+        let was_desktop = self.camera.framed == "desktop";
         self.camera = camera.apply(&action, &self.camera, &self.file.doc.root, screen);
         match action {
             CameraAction::Everything => self.overlay_on = true,
             CameraAction::ZoomIn { .. } | CameraAction::Frame { .. } => self.overlay_on = false,
+            // The previous apply learned the parked rectangle as the window's
+            // world position, so hiding without this flag would make the next
+            // toggle leave every floating window off-screen.
+            CameraAction::ToggleDesktop => self.place_floating = true,
             _ => {}
         }
-        self.apply()?;
+        // An explicit frame-desktop must survive normalize; a stale desktop
+        // frame (the tag was empty) must not.
+        self.keep_desktop_framing =
+            matches!(action, CameraAction::FrameDesktop) && !was_desktop;
+        // Clear the flag even if apply fails, so one error cannot make every
+        // later apply keep a stale desktop frame.
+        let applied = self.apply();
+        self.keep_desktop_framing = false;
+        applied?;
         self.save()?;
         Ok(format!(
             "{} → framed {} (depth {})",

@@ -408,8 +408,8 @@ before Pergola and maps every failure class to the fix that answers it.
 * **X11 only.** No Wayland-native support; XWayland clients only.
 * Verified inside **xfwm4** (XFCE) and **Openbox**, live and in isolation; any
   EWMH window manager should work, but only those two have been measured. Both
-  are green in `scripts/e2e.sh`: xfwm4 219/219, Openbox 215–217 assertions in 7
-  consecutive runs (2026-11-24) — the counts differ because Openbox skips the drop-frame
+  are green in `scripts/e2e.sh`: xfwm4 253/253 and Openbox 251/251 assertions
+  (2026-12-02) — the counts differ because Openbox skips the drop-frame
   assertions and its tree holds a different number of tiles, and the Openbox
   suite is repeated (`scripts/e2e-soak.sh`) because a run of it has failed in
   ways that moved from run to run.
