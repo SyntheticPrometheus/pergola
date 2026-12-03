@@ -3,7 +3,14 @@
 All notable changes to Pergola. Format follows the versioning rules in
 [docs/VERSIONING.md](docs/VERSIONING.md).
 
-## [0.5.0-dev]
+## [1.0.0] — 2026-12-03
+
+First stable release. The `docs/VERSIONING.md` gate is green at `20da55a`: every
+README command runs under two window managers (xfwm4 253/253, openbox 251/251),
+`cargo test` is 80 + 61 + 10 passing, the Openbox soak is 3/3 green, and the
+command surface, the socket envelope and `layout.json` `version: 2` are frozen
+for every 1.x (`docs/GATE-1.0.0-REVIEW.md`). Prebuilt tarballs and the
+`pergola-bin` AUR package are attached to this tag by `.github/workflows/release.yml`.
 
 ### Added
 

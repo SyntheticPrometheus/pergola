@@ -12,7 +12,7 @@ tiled. Untouched config: `gap` 6 px, `auto_dock` off, `edge_dock` true.
 ```bash
 pergola status
 ```
-You should see one line starting `pergola 0.5.0-dev`, then the work area, `0 panels, 3 floating`,
+You should see one line starting `pergola 1.0.0`, then the work area, `0 panels, 3 floating`,
 `depth 0`, `framed desktop`. Nothing on screen changes; if it says the daemon is not running, start
 one with `pergola daemon`.
 

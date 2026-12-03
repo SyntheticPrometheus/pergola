@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/pergola-core", "crates/pergola-x11", "crates/pergola"]
 
 [workspace.package]
-version = "0.5.0-dev"
+version = "1.0.0"
 edition = "2021"
 rust-version = "1.75"
 license = "MIT"
