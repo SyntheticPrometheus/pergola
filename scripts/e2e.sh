@@ -292,6 +292,10 @@ wait_until() { # wait_until SECONDS COMMAND...
   return 1
 }
 
+listed() { # listed REGEX — a line of `pergola list` matches, polled by wait_until
+  P list | grep -q "$1"
+}
+
 # The daemon's own `status` line must name this window as active. Polling the
 # daemon is the oracle; `xdotool windowactivate` is only the request.
 active_is() { # active_is WINDOW_ID
@@ -1736,14 +1740,14 @@ if P tag-view | grep -c 'no tags' >/dev/null; then
 else
   bad "tag-view did not explain itself: $(P tag-view)"
 fi
-P window-tag work --window "$TAG_A" >/dev/null 2>&1; sleep 0.4
-P window-tag play --window "$TAG_B" >/dev/null 2>&1; sleep 0.4
-if P list | grep -c "^docked.*$TAG_A.*\[tag work\]" >/dev/null; then
+P window-tag work --window "$TAG_A" >/dev/null 2>&1
+P window-tag play --window "$TAG_B" >/dev/null 2>&1
+if wait_until 2 listed "^docked.*$TAG_A.*\[tag work\]"; then
   ok "the first window belongs to tag work"
 else
   bad "the first window is not on tag work: $(P list | grep "$TAG_A")"
 fi
-if P list | grep -c "^docked.*$TAG_B.*\[tag play\]" >/dev/null; then
+if wait_until 2 listed "^docked.*$TAG_B.*\[tag play\]"; then
   ok "the second window belongs to tag play"
 else
   bad "the second window is not on tag play: $(P list | grep "$TAG_B")"
@@ -1752,8 +1756,7 @@ fi
 # Moving a live window between tile and floating layers must keep its
 # workspace; only closing the window removes that membership.
 if P float --window "$TAG_A" >/dev/null 2>&1; then
-  sleep 0.4
-  if P list | grep -q "^floating.*$TAG_A.*\[tag work\]"; then
+  if wait_until 2 listed "^floating.*$TAG_A.*\[tag work\]"; then
     ok "floating preserves the window's workspace"
   else
     bad "floating erased the window's workspace: $(P list | grep "$TAG_A")"
@@ -1761,12 +1764,8 @@ if P float --window "$TAG_A" >/dev/null 2>&1; then
 else
   bad "floating the tagged window failed"
 fi
-if P dock left --window "$TAG_A" >/dev/null 2>&1; then
-  sleep 0.4
-else
-  bad "re-docking the tagged window failed"
-fi
-if P list | grep -q "^docked.*$TAG_A.*\[tag work\]"; then
+P dock left --window "$TAG_A" >/dev/null 2>&1 || bad "re-docking the tagged window failed"
+if wait_until 2 listed "^docked.*$TAG_A.*\[tag work\]"; then
   ok "re-docking preserves the window's workspace"
 else
   bad "moving a window erased its workspace: $(P list | grep "$TAG_A")"
