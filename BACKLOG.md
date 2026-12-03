@@ -9,6 +9,10 @@ and the soak/e2e checks; closing an item here means committing code, tests and a
 
 ## Open
 
+Nothing open. The queue is empty until the next item is written.
+
+## Done
+
 ### A split takes the axis its floors fit (0.5.0-dev)
 
 The balanced tree alternates X/Y by depth, so a group could be handed an axis
@@ -24,9 +28,8 @@ which the new choice would have read as a requirement. Measured 2026-12-01: unit
 test `a_split_takes_the_axis_its_floors_fit` (497 px tiles whose windows need
 700 become two 1000x297 tiles, frame filled, no overlap), the whole workspace
 suite 151/151, and `scripts/e2e.sh` 238/238 on xfwm4 and 236/236 on openbox with
-the minimum-size assertion intact.
-
-## Done
+the minimum-size assertion intact. Landed in `b3bfb88`; `cargo test -p pergola-core
+a_split_takes_the_axis_its_floors_fit` is 1 passed, 0 failed on 2026-12-03.
 
 ### A tile is never smaller than its window can be drawn (0.5.0-dev)
 
