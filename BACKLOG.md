@@ -155,8 +155,9 @@ last-focused docked panel, otherwise the whole tree, so the WM having focused th
 does not make it its own docking target. A `DestroyNotify` handler removes a dead window's seat
 immediately instead of waiting for the 2 s reconcile: the X server reuses the XID, and a reused
 id was mistaken for the dead window and never adopted (measured on openbox). The unit test is a
-table over the modes; the e2e asserts a new window floats with `off` and docks with `new`. 85/85
-on xfwm4 and openbox.
+table over the five named cases — first window, second window, focus on the desktop, a window the
+WM has already focused, and a transient dialog — plus the mode table; the e2e asserts a new window
+floats with `off` and docks with `new`. 85/85 on xfwm4 and openbox.
 
 ### AUR package: `pergola-git` (0.4.0-dev)
 

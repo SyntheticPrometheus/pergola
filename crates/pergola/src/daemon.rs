@@ -25,7 +25,7 @@ use x11rb::connection::Connection as _;
 use x11rb::protocol::xproto::{ClientMessageEvent, ConfigureNotifyEvent};
 use x11rb::protocol::Event;
 
-use crate::config::{self, AutoTile, Config};
+use crate::config::{self, AutoDock, AutoTile, Config};
 use crate::ipc::{Request, Response};
 
 /// Wait on the X connection and the IPC reader together. X11 may already have
@@ -250,6 +250,49 @@ fn deferred_action(
     }
 }
 
+/// What reconcile does with a window it has not seen before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Adoption {
+    /// No seat at all, whatever `auto_dock` says: a transient dialog belongs to
+    /// its parent, and a window on another host desktop is not this desktop's
+    /// layout. Adopting either would put a window in the tree that `apply`
+    /// refuses to move, leaving an empty tile — awesome#22, i3#787.
+    Skip,
+    /// Give it a seat and leave it floating (the opt-in default).
+    Float,
+    /// Give it a seat and dock it beside the focused panel.
+    Dock,
+}
+
+/// Decide a new window's fate before it is given a seat.
+fn adoption(mode: AutoDock, started: bool, transient: bool, foreign_desktop: bool) -> Adoption {
+    if transient || foreign_desktop {
+        Adoption::Skip
+    } else if mode.docks(started) {
+        Adoption::Dock
+    } else {
+        Adoption::Float
+    }
+}
+
+/// The panel a new window docks beside: the focused panel when it is on screen,
+/// then the last docked panel, and the whole shown tree when neither is. The
+/// window's own panel is never a target, because the WM may already have
+/// focused the new window by the time it is adopted.
+fn dock_target(
+    shown: &LayoutNode,
+    focused: Option<&str>,
+    last_focus: Option<&str>,
+    new_panel: &str,
+) -> String {
+    let on_screen = |id: &str| id != new_panel && shown.node(id).is_some();
+    focused
+        .filter(|id| on_screen(id))
+        .or_else(|| last_focus.filter(|id| on_screen(id)))
+        .map(str::to_string)
+        .unwrap_or_else(|| shown.id().to_string())
+}
+
 pub struct Daemon {
     x: X11,
     tag_parking: pergola_x11::tag_parking::TagParking,
@@ -459,18 +502,13 @@ impl Daemon {
             if w.hidden {
                 continue;
             }
-            // A dialog or popup (`WM_TRANSIENT_FOR`) belongs to its parent and
-            // the WM places it. Adopting it would create a seat for a window
-            // that `apply` then refuses to move, leaving an empty panel in the
-            // tree and a tile with nothing in it — awesome#22, i3#787.
-            if w.transient {
-                continue;
-            }
-            // A window on another host desktop is not part of this desktop's
-            // layout; adopt it when the user brings it here. Adopting it now
-            // would put it in the tree and `apply` would move it back.
-            if on_another_desktop(self.x.current_desktop(), self.x.desktop_of(w.id))
-            {
+            let step = adoption(
+                self.config.auto_dock,
+                self.started,
+                w.transient,
+                on_another_desktop(self.x.current_desktop(), self.x.desktop_of(w.id)),
+            );
+            if step == Adoption::Skip {
                 continue;
             }
             let seat = format!("s-{:x}", w.id);
@@ -492,31 +530,27 @@ impl Daemon {
             if let Some(tag) = self.file.doc.active_tag.clone() {
                 self.file.doc.assign_view(&seat, &tag);
             }
-            if self.config.auto_dock.docks(self.started) {
-                // The WM may have already focused the new window, so
-                // `focused_panel` can name a panel that is not on screen yet
-                // (its own). Dock beside a panel that is actually there, or the
-                // whole shown tree when nothing docked has focus.
-                let shown = self.file.doc.active_tree();
-                let target = self
-                    .focused_panel()
-                    .filter(|p| shown.node(p).is_some())
-                    .or_else(|| {
-                        self.last_focus
-                            .clone()
-                            .filter(|p| shown.node(p).is_some())
-                    })
-                    .unwrap_or_else(|| shown.id().to_string());
-                let node = LayoutNode::panel(panel.clone(), vec![seat.clone()]);
-                match self
-                    .engine
-                    .inserting(node, &target, Direction::Right, &self.file.doc.root)
-                {
-                    Ok(tree) => self.replace_root(tree),
-                    Err(_) => self.push_floating(w, panel, seat),
+            match step {
+                Adoption::Dock => {
+                    let shown = self.file.doc.active_tree();
+                    let target = dock_target(
+                        &shown,
+                        self.focused_panel().as_deref(),
+                        self.last_focus.as_deref(),
+                        &panel,
+                    );
+                    let node = LayoutNode::panel(panel.clone(), vec![seat.clone()]);
+                    match self.engine.inserting(
+                        node,
+                        &target,
+                        Direction::Right,
+                        &self.file.doc.root,
+                    ) {
+                        Ok(tree) => self.replace_root(tree),
+                        Err(_) => self.push_floating(w, panel, seat),
+                    }
                 }
-            } else {
-                self.push_floating(w, panel, seat);
+                Adoption::Float | Adoption::Skip => self.push_floating(w, panel, seat),
             }
             self.watch_seat(win);
         }
@@ -4352,6 +4386,83 @@ mod tests {
         assert!(blocked.is_dir());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn auto_dock_table_over_five_cases() {
+        // The five cases BACKLOG.md#3 names: first window, second window, focus
+        // on the desktop, a window the WM has already focused (so it must not
+        // become its own target), and a transient dialog. Each row is decided
+        // before a seat exists and then docked with the target the daemon uses.
+        let panel = |id: &str| LayoutNode::panel(id, vec![format!("s-{id}")]);
+        let cases = [
+            (
+                "first window",
+                Adoption::Dock,
+                LayoutNode::desktop(),
+                None,
+                None,
+                Some("desktop"),
+            ),
+            (
+                "second window",
+                Adoption::Dock,
+                LayoutNode::split("t-1", Axis::X, vec![panel("p-1"), LayoutNode::desktop()]),
+                Some("p-1"),
+                Some("p-1"),
+                Some("p-1"),
+            ),
+            (
+                "focus on desktop",
+                Adoption::Dock,
+                LayoutNode::split("t-1", Axis::X, vec![panel("p-1"), LayoutNode::desktop()]),
+                None,
+                Some("p-1"),
+                Some("p-1"),
+            ),
+            (
+                "window that is itself docked",
+                Adoption::Dock,
+                LayoutNode::split("t-1", Axis::X, vec![panel("p-1"), LayoutNode::desktop()]),
+                Some("p-new"),
+                Some("p-1"),
+                Some("p-1"),
+            ),
+            (
+                "dialog transient",
+                Adoption::Skip,
+                panel("p-1"),
+                Some("p-new"),
+                Some("p-1"),
+                None,
+            ),
+        ];
+        for (why, want, shown, focused, last_focus, want_target) in cases {
+            // A dialog is skipped even at the most eager mode.
+            let transient = why == "dialog transient";
+            let mode = if transient {
+                AutoDock::All
+            } else {
+                AutoDock::New
+            };
+            assert_eq!(adoption(mode, true, transient, false), want, "{why}");
+            let Some(want_target) = want_target else {
+                continue;
+            };
+            let target = dock_target(&shown, focused, last_focus, "p-new");
+            assert_eq!(target, want_target, "{why}");
+            let tree = LayoutEngine::default()
+                .inserting(panel("p-new"), &target, Direction::Right, &shown)
+                .unwrap_or_else(|e| panic!("{why}: {e}"));
+            assert!(
+                tree.node("p-new").is_some(),
+                "{why}: new window is not in the tree"
+            );
+            assert!(
+                tree.node(want_target).is_some(),
+                "{why}: target {want_target} left the tree"
+            );
+        }
     }
 
     /// Build a committed-state signature for the diff tests.

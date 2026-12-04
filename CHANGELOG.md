@@ -477,8 +477,10 @@ text and the "never write an invalid value" rule are unchanged.
   within milliseconds, and on openbox the reused id made a new window look like
   the dead one, so it was never adopted (measured: `auto_dock: new` passed on
   xfwm4 and failed on openbox until the seat was removed on destroy). The unit
-  test is the mode table; the e2e asserts a new window floats with `off` and
-  docks with `new`. 85/85 on xfwm4 and openbox.
+  test is the five-case table (first window, second window, focus on the
+  desktop, the window the WM already focused, a transient dialog) plus the mode
+  table; the e2e asserts a new window floats with `off` and docks with `new`.
+  85/85 on xfwm4 and openbox.
 
 * **Tab groups work.** A panel can hold several windows as tabs: every view is
   mapped at the panel rectangle and only the selected one is raised. `pergola
