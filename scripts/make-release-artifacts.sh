@@ -34,11 +34,26 @@ cd "$ROOT"
 # The binary's own version has to agree with the artifact name, or the tarball
 # lies about what it is. (The AUR generator also rejects a `-dev` version, so a
 # mismatch is caught before anything is published.)
-REPORTED="$("$BIN" --version 2>/dev/null | awk '{print $2}')"
-[ "$REPORTED" = "$VERSION" ] || {
-  echo "make-release-artifacts: binary reports '$REPORTED', expected '$VERSION'" >&2
-  exit 1
-}
+# …but only where the binary can run: a cross-built target executes on the CI
+# runner only under qemu, and an unrun substring check is worse than a stated
+# skip (exec format error, exit 126, was the 1.0.0 packaging failure).
+HOST_ARCH="$(uname -m)"
+case "$HOST_ARCH" in aarch64|arm64) HOST_ARCH=aarch64 ;; esac
+RUN=()
+if [ "$HOST_ARCH" = "$ARCH" ]; then
+  RUN=("$BIN")
+elif command -v "qemu-$ARCH" >/dev/null 2>&1; then
+  RUN=("qemu-$ARCH" "$BIN")
+fi
+if [ ${#RUN[@]} -gt 0 ]; then
+  REPORTED="$("${RUN[@]}" --version 2>/dev/null | awk '{print $2}')"
+  [ "$REPORTED" = "$VERSION" ] || {
+    echo "make-release-artifacts: binary reports '$REPORTED', expected '$VERSION'" >&2
+    exit 1
+  }
+else
+  echo "make-release-artifacts: $ARCH binary cannot run on $HOST_ARCH; version check skipped" >&2
+fi
 
 NAME="pergola-$VERSION-$TRIPLE"
 STAGE="$OUT/$NAME"
