@@ -388,7 +388,7 @@ switch.
 
 ## Blocked: Release pipeline, so `pergola-bin` can exist
 
-**Built and verified; blocked on the first stable tag.** `.github/workflows/release.yml` builds
+**Shipped: `v1.0.0` published on 2026-12-03.** `.github/workflows/release.yml` builds
 `x86_64` and `aarch64` on a `v<version>` tag (and on `workflow_dispatch` without publishing),
 packages each with `scripts/make-release-artifacts.sh`, verifies the `.sha256` files and generates
 the AUR files with `scripts/gen-bin-pkgbuild.sh`; the release carries the tarballs, checksums,
@@ -402,9 +402,16 @@ workflow YAML parses. The `aarch64` compile itself is CI-only — this host has 
 so it has not been run here. The `pergola-git` `pkgver()` was hard-coded to `0.4.0` and lagged the
 MINOR bump; it now reads `Cargo.toml`.
 
-**Remaining:** a `v<version>` tag. `docs/VERSIONING.md` says dev builds are commits, not tags and
-tags only stable releases, so the first tag is the 1.0.0 gate — no earlier tag can honestly
-produce a release.
+**Done 2026-12-03:** signed tag `v1.0.0` on `85a7d4c`
+(`github.com/SyntheticPrometheus/pergola/releases/tag/v1.0.0`) with both tarballs, their
+`.sha256` files, `PKGBUILD` and `pergola.install`. Downloaded and checked: the x86_64 tarball
+matches its checksum and `pergola --version` prints `pergola 1.0.0 (85a7d4c)`.
+
+The first tag run failed twice, and both were real: the aarch64 job lacked
+`libc6-dev-arm64-cross` (no `Scrt1.o` at link), then `make-release-artifacts.sh` ran the
+aarch64 binary on the x86_64 runner (exit 126). Both are fixed, the cross build is now
+exercised weekly (`schedule`) so a runner image change fails on a Monday, not on a tag, and
+the version check runs only where the binary can run (host match or `qemu-<arch>`).
 
 ### 1.0.0 gate: measured on HEAD 3f56532 (2026-11-20) — not met
 
