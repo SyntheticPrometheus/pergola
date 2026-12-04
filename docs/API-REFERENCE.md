@@ -52,39 +52,39 @@ forwards it to the daemon over the Unix socket (`crates/pergola/src/main.rs:92`,
 
 Every command the daemon understands, from `Daemon::dispatch`. A camera
 command not listed here falls through to the `pergola://` parser
-(`crates/pergola/src/daemon.rs:1309`), so section 3 is the complete camera vocabulary.
+(`crates/pergola/src/daemon.rs:1343`), so section 3 is the complete camera vocabulary.
 
 | command | handler | source |
 |---|---|---|
-| `status` | `self.status()` | `crates/pergola/src/daemon.rs:1265` |
-| `tree` | `inline block` | `crates/pergola/src/daemon.rs:1266` |
-| `list` | `self.list()` | `crates/pergola/src/daemon.rs:1270` |
-| `rects` | `self.rects(rest)` | `crates/pergola/src/daemon.rs:1271` |
-| `dock` | `self.dock(rest)` | `crates/pergola/src/daemon.rs:1272` |
-| `float` | `self.float(rest)` | `crates/pergola/src/daemon.rs:1273` |
-| `arrange` | `self.arrange()` | `crates/pergola/src/daemon.rs:1274` |
-| `auto-tile` | `self.auto_tile(rest)` | `crates/pergola/src/daemon.rs:1275` |
-| `float-all` | `self.float_all()` | `crates/pergola/src/daemon.rs:1276` |
-| `gap` | `self.set_gap(rest)` | `crates/pergola/src/daemon.rs:1277` |
-| `ratio` | `self.set_ratio(rest)` | `crates/pergola/src/daemon.rs:1278` |
-| `overlay` | `self.overlay(rest)` | `crates/pergola/src/daemon.rs:1279` |
-| `undo` | `self.undo_layout()` | `crates/pergola/src/daemon.rs:1280` |
-| `tab` | `self.tab(rest)` | `crates/pergola/src/daemon.rs:1281` |
-| `tab-select` | `self.tab_select(rest)` | `crates/pergola/src/daemon.rs:1282` |
-| `tab-next` | `self.tab_cycle(true)` | `crates/pergola/src/daemon.rs:1283` |
-| `tab-prev` | `self.tab_cycle(false)` | `crates/pergola/src/daemon.rs:1284` |
-| `tag-view` | `self.tag_view(rest)` | `crates/pergola/src/daemon.rs:1285` |
-| `window-tag` | `self.window_tag(rest)` | `crates/pergola/src/daemon.rs:1286` |
-| `tag-remove` | `self.tag_remove(rest)` | `crates/pergola/src/daemon.rs:1287` |
-| `keys` | `self.keys()` | `crates/pergola/src/daemon.rs:1288` |
-| `reload` | `self.reload()` | `crates/pergola/src/daemon.rs:1289` |
-| `save` | `inline block` | `crates/pergola/src/daemon.rs:1290` |
-| `stop` | `inline block` | `crates/pergola/src/daemon.rs:1294` |
-| `split-terminal` | `self.split_terminal()` | `crates/pergola/src/daemon.rs:1298` |
-| `palette` | `inline block` | `crates/pergola/src/daemon.rs:1299` |
-| `settings` | `Ok("settings are in ~/.config/pergola/config.json".to_string())` | `crates/pergola/src/daemon.rs:1303` |
-| `url` | `inline block` | `crates/pergola/src/daemon.rs:1304` |
-| *camera command* | `parse_command(other, rest)` | `crates/pergola/src/daemon.rs:1309` |
+| `status` | `self.status()` | `crates/pergola/src/daemon.rs:1299` |
+| `tree` | `inline block` | `crates/pergola/src/daemon.rs:1300` |
+| `list` | `self.list()` | `crates/pergola/src/daemon.rs:1304` |
+| `rects` | `self.rects(rest)` | `crates/pergola/src/daemon.rs:1305` |
+| `dock` | `self.dock(rest)` | `crates/pergola/src/daemon.rs:1306` |
+| `float` | `self.float(rest)` | `crates/pergola/src/daemon.rs:1307` |
+| `arrange` | `self.arrange()` | `crates/pergola/src/daemon.rs:1308` |
+| `auto-tile` | `self.auto_tile(rest)` | `crates/pergola/src/daemon.rs:1309` |
+| `float-all` | `self.float_all()` | `crates/pergola/src/daemon.rs:1310` |
+| `gap` | `self.set_gap(rest)` | `crates/pergola/src/daemon.rs:1311` |
+| `ratio` | `self.set_ratio(rest)` | `crates/pergola/src/daemon.rs:1312` |
+| `overlay` | `self.overlay(rest)` | `crates/pergola/src/daemon.rs:1313` |
+| `undo` | `self.undo_layout()` | `crates/pergola/src/daemon.rs:1314` |
+| `tab` | `self.tab(rest)` | `crates/pergola/src/daemon.rs:1315` |
+| `tab-select` | `self.tab_select(rest)` | `crates/pergola/src/daemon.rs:1316` |
+| `tab-next` | `self.tab_cycle(true)` | `crates/pergola/src/daemon.rs:1317` |
+| `tab-prev` | `self.tab_cycle(false)` | `crates/pergola/src/daemon.rs:1318` |
+| `tag-view` | `self.tag_view(rest)` | `crates/pergola/src/daemon.rs:1319` |
+| `window-tag` | `self.window_tag(rest)` | `crates/pergola/src/daemon.rs:1320` |
+| `tag-remove` | `self.tag_remove(rest)` | `crates/pergola/src/daemon.rs:1321` |
+| `keys` | `self.keys()` | `crates/pergola/src/daemon.rs:1322` |
+| `reload` | `self.reload()` | `crates/pergola/src/daemon.rs:1323` |
+| `save` | `inline block` | `crates/pergola/src/daemon.rs:1324` |
+| `stop` | `inline block` | `crates/pergola/src/daemon.rs:1328` |
+| `split-terminal` | `self.split_terminal()` | `crates/pergola/src/daemon.rs:1332` |
+| `palette` | `inline block` | `crates/pergola/src/daemon.rs:1333` |
+| `settings` | `Ok("settings are in ~/.config/pergola/config.json".to_string())` | `crates/pergola/src/daemon.rs:1337` |
+| `url` | `inline block` | `crates/pergola/src/daemon.rs:1338` |
+| *camera command* | `parse_command(other, rest)` | `crates/pergola/src/daemon.rs:1343` |
 
 ## 3. Camera vocabulary (`pergola://`)
 

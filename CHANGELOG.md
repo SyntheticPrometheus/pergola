@@ -3,6 +3,21 @@
 All notable changes to Pergola. Format follows the versioning rules in
 [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [Unreleased]
+
+### Fixed
+
+* **A line shift in `daemon.rs` fails `cargo test`, not the 12-hour soak.**
+  `docs/API-REFERENCE.md` cites a `file:line` for every daemon command, and
+  `9c1fd2a` added tests above `dispatch` without regenerating the page, so all
+  30 citations named the wrong lines and `pergola-health` reported `FAIL API
+  reference matches the source` (task #732). The page is regenerated, and
+  `crates/pergola/tests/api_reference.rs` runs `scripts/api-reference.py
+  --check`, so the drift fails at the commit that causes it. Verified both
+  ways: the test fails on the stale page and passes on the regenerated one.
+  It skips when `python3` or the script is absent, so the crate still builds
+  without an interpreter.
+
 ## [1.0.0] — 2026-12-03
 
 First stable release. The `docs/VERSIONING.md` gate is green at `20da55a`: every
