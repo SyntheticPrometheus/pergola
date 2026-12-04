@@ -8,6 +8,8 @@ name: release
 #
 # `workflow_dispatch` builds the same artifacts without publishing, so the
 # pipeline can be exercised (and the PKGBUILD inspected) before a tag exists.
+# The weekly run is the guard: the cross build below links against the target's
+# libc, and a runner image that drops it must fail on a Monday, not on the tag.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -17,6 +19,8 @@ on:
         description: "Version to build (must match Cargo.toml); no release is created"
         required: true
         type: string
+  schedule:
+    - cron: "0 6 * * 1"
 
 permissions:
   contents: write
@@ -47,8 +51,10 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             want="${GITHUB_REF_NAME#v}"
             case "$want" in *-*) echo "refusing to release a dev version ($want)"; exit 1 ;; esac
-          else
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             want="${{ inputs.version }}"
+          else
+            want="$crate"
           fi
           if [ "$crate" != "$want" ]; then
             echo "tag/input says $want but Cargo.toml says $crate"; exit 1
@@ -61,8 +67,14 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu
+          # libc6-dev-arm64-cross carries Scrt1.o/crti.o, which the linker
+          # needs; gcc-aarch64-linux-gnu alone links nothing (release 1.0.0
+          # failed the first tag with exactly that).
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
+          aarch64-linux-gnu-gcc -x c -o /tmp/cross-sanity - <<<'int main(void){return 0;}'
+          file /tmp/cross-sanity | grep -q aarch64
 
       - uses: dtolnay/rust-toolchain@stable
         with:
