@@ -49,7 +49,7 @@ pergola status
 | `$BINDIR/pergola-health` | `/usr/bin/pergola-health` |
 | `$CONFIG_DIR/config.json` | `/usr/share/doc/pergola-git/config.json` (an example) |
 | `$XDG_CONFIG_HOME/systemd/user/pergola.service` | `/usr/lib/systemd/user/pergola.service` |
-| `$XDG_CONFIG_HOME/autostart/pergola.desktop` | `/usr/share/xdg/autostart/pergola.desktop` |
+| `$XDG_CONFIG_HOME/autostart/pergola.desktop` | `/etc/xdg/autostart/pergola.desktop` |
 | `$XDG_DATA_HOME/applications/pergola-actions.desktop` | `/usr/share/applications/pergola-actions.desktop` |
 | — | `/usr/share/licenses/pergola-git/{LICENSE,NOTICE}` |
 | — | `/usr/share/doc/pergola-git/{README,SETUP,FIRST-RUN,UX-NOTES,HISTORY-LESSONS}.md` |
@@ -79,7 +79,7 @@ Do not do both. The two installs collide in two ways:
 
 - your `~/.config/systemd/user/pergola.service` shadows the packaged unit, so
   `systemctl --user` keeps running the binary in `~/.local/bin`;
-- both autostart entries (`~/.config/autostart` and `/usr/share/xdg/autostart`)
+- both autostart entries (`~/.config/autostart` and `/etc/xdg/autostart`)
   launch at login. The daemon allows one per display, so the second exits with
   "a pergola daemon is already running" — harmless, but noise in the journal.
 
@@ -97,6 +97,12 @@ package.
 3. Copy those two files into the AUR `pergola-bin` repo (`pergola.install` is
    `pergola-git`'s scriptlet with the package name substituted) and generate
    `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
+4. `scripts/aur-package-check.sh <version> <tarball>` builds the package in a
+   throw-away directory and fails if its file list, unit, autostart entry,
+   scriptlet or binary version differ from what this page promises. The
+   `autostart` path must be one `$XDG_CONFIG_DIRS` actually searches:
+   `/etc/xdg`, not `/usr/share/xdg` (the first 1.0.0 package installed there
+   and no desktop read it; task #4).
 
 ## Exercising the pipeline without a tag
 

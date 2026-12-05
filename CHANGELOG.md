@@ -7,6 +7,18 @@ All notable changes to Pergola. Format follows the versioning rules in
 
 ### Fixed
 
+* **The package's autostart entry is in a directory the desktop reads.**
+  `pergola-bin`/`pergola-git` installed it to `/usr/share/xdg/autostart`, which
+  is not an XDG autostart search path (`$XDG_CONFIG_DIRS/autostart`, default
+  `/etc/xdg/autostart`), so a package user who did not enable the unit got no
+  daemon at login. Both PKGBUILDs install `/etc/xdg/autostart/pergola.desktop`
+  now, and `scripts/aur-package-check.sh` builds the generated `pergola-bin`
+  package in a temp dir and fails on a file list, unit, autostart entry,
+  scriptlet or binary version that disagrees with `packaging/aur/README.md`.
+  Verified 2026-12-05: `makepkg -si` from the v1.0.0 release tarball on a clean
+  directory reinstalls 13 files, `/usr/share/xdg/autostart` is gone, and
+  `pergola doctor` exits 0 from `/usr/bin/pergola`.
+
 * **A line shift in `daemon.rs` fails `cargo test`, not the 12-hour soak.**
   `docs/API-REFERENCE.md` cites a `file:line` for every daemon command, and
   `9c1fd2a` added tests above `dispatch` without regenerating the page, so all

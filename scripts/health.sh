@@ -298,6 +298,13 @@ fi
 if [ -f "$ROOT/scripts/api-reference.py" ]; then
   check "API reference matches the source" "python3 \"$ROOT/scripts/api-reference.py\" --check"
 fi
+# The package is what most users install, and its paths are prose in a README
+# until a build checks them: "/usr/share/xdg/autostart" was not a directory any
+# desktop reads, and nothing caught it (task #4, 2026-12-05). ~3 s, no display.
+if [ -x "$ROOT/scripts/aur-package-check.sh" ] && command -v makepkg >/dev/null 2>&1 \
+   && [ -x "$ROOT/target/release/pergola" ]; then
+  check "AUR package file list and session files" "\"$ROOT/scripts/aur-package-check.sh\""
+fi
 
 # 6. optional regression suite ----------------------------------------------
 if [ "$E2E" -eq 1 ]; then

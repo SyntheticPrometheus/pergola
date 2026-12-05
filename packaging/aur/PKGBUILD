@@ -17,7 +17,9 @@
 #   $XDG_CONFIG_HOME/systemd/user/pergola.service
 #                                            -> /usr/lib/systemd/user/pergola.service
 #   $XDG_CONFIG_HOME/autostart/pergola.desktop
-#                                            -> /usr/share/xdg/autostart/pergola.desktop
+#                                            -> /etc/xdg/autostart/pergola.desktop
+#                                               ($XDG_CONFIG_DIRS; /usr/share/xdg
+#                                               is not an autostart search path)
 #   $XDG_DATA_HOME/applications/pergola-actions.desktop
 #                                            -> /usr/share/applications/pergola-actions.desktop
 #
@@ -88,9 +90,11 @@ package() {
     -e 's|%h/\.local/bin/pergola|/usr/bin/pergola|' \
     -e '/^Environment=DISPLAY=/d' \
     "$pkgdir/usr/lib/systemd/user/pergola.service"
-  install -Dm644 autostart/pergola.desktop "$pkgdir/usr/share/xdg/autostart/pergola.desktop"
+  # /etc/xdg is $XDG_CONFIG_DIRS, the autostart directory desktops read;
+  # /usr/share/xdg is not on that search path.
+  install -Dm644 autostart/pergola.desktop "$pkgdir/etc/xdg/autostart/pergola.desktop"
   sed -i 's|%h/\.local/bin/pergola|/usr/bin/pergola|' \
-    "$pkgdir/usr/share/xdg/autostart/pergola.desktop"
+    "$pkgdir/etc/xdg/autostart/pergola.desktop"
   install -Dm644 desktop/pergola-actions.desktop "$pkgdir/usr/share/applications/pergola-actions.desktop"
   sed -i 's|%h/\.local/bin/pergola|/usr/bin/pergola|g' \
     "$pkgdir/usr/share/applications/pergola-actions.desktop"
