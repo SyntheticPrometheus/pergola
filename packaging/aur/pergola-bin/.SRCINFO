@@ -1,0 +1,26 @@
+pkgbase = pergola-bin
+	pkgdesc = Fractal window manager layer for X11 desktops (prebuilt)
+	pkgver = 1.0.0
+	pkgrel = 1
+	url = https://github.com/SyntheticPrometheus/pergola
+	install = pergola.install
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	depends = glibc
+	depends = gcc-libs
+	optdepends = rofi: action palette (recommended)
+	optdepends = dmenu: action palette
+	optdepends = zenity: action palette
+	optdepends = yad: action palette
+	provides = pergola
+	conflicts = pergola
+	conflicts = pergola-git
+	options = !strip
+	options = !debug
+	source_x86_64 = https://github.com/SyntheticPrometheus/pergola/releases/download/v1.0.0/pergola-1.0.0-x86_64-linux-gnu.tar.gz
+	sha256sums_x86_64 = 0ab1b5c4ec747e22fb7f7194a7267a4b71b487fdd380d70730f2f43d7f7d1d8d
+	source_aarch64 = https://github.com/SyntheticPrometheus/pergola/releases/download/v1.0.0/pergola-1.0.0-aarch64-linux-gnu.tar.gz
+	sha256sums_aarch64 = 367217cfdf669df3e11ae94aa10f1e910785e1821ab63007cad294ce3dd0f77e
+
+pkgname = pergola-bin

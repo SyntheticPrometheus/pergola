@@ -131,6 +131,32 @@ Step 3 is how the `package()` function and the file list were verified; the
 sums in the generated `PKGBUILD` are the ones `sha256sum` computes over the
 artifacts, not placeholders.
 
+## Publishing: `scripts/aur-publish.sh`
+
+The publishing half is a script, not a remembered list, because the blocker is
+outside this machine and changes without notice:
+
+```sh
+scripts/aur-publish.sh status    # registration state, AUR account, key, published?
+scripts/aur-publish.sh verify    # .SRCINFO current; both arches' sums match the tag
+scripts/aur-publish.sh publish   # clone, copy, .SRCINFO, commit, push
+```
+
+The files to publish live in `packaging/aur/pergola-bin/` (`PKGBUILD`,
+`pergola.install`, `.SRCINFO`), copied verbatim from the release and committed
+so the AUR tree is reviewable before it exists. `verify` downloads **both**
+arch tarballs: `makepkg --verifysource` only fetches `$CARCH`.
+
+Measured state 2026-12-05: `/account/register` answers **HTTP 503, "New account
+registration is temporarily closed"** with `retry-after: 86400` — not the Anubis
+proof-of-work the first report described. There is no account, no manual queue,
+and the page itself says not to script retries. So publication is blocked by the
+AUR, and the agenda row `aur-watch` (daily) runs `scripts/aur-publish.sh watch`:
+it exits 0 while registration is closed or `pergola-bin` is published, and exits
+1 (filing a task with the exact steps) only when publishing is possible and
+undone. The AUR key is already at `~/.ssh/id_ed25519_aur.pub`; the account name
+goes in `AUR_USERNAME` once the account exists.
+
 ## Verifying the package without installing it
 
 ```sh
