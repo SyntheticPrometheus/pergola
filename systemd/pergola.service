@@ -1,9 +1,12 @@
 [Unit]
 Description=Pergola fractal window manager layer
 Documentation=https://github.com/SyntheticPrometheus/pergola
-# The daemon needs an X display with a running EWMH window manager.
-After=graphical-session.target
-PartOf=graphical-session.target
+# The daemon needs an X display. It is anchored to default.target, not
+# graphical-session.target: XFCE on this host does not reach that target on every
+# login, so an X restart (2026-12-04 22:23) left the unit stopped for five hours
+# with nothing to re-activate it — pergola-soak found it. Readiness for X is the
+# ExecStartPre wait below, not a target whose arrival is a promise.
+After=graphical-session-pre.target
 # A session-scoped daemon (or a leftover from an earlier session) owns the
 # socket. Without a limit the unit can spend a whole boot in start-limit-hit
 # while somebody else's daemon answers on its socket. The count is generous:
@@ -13,6 +16,14 @@ StartLimitBurst=20
 
 [Service]
 Type=simple
+# A login, or an X restart, gives the user manager a start request before
+# /tmp/.X11-unix/X<display> exists; a start that fails there burns the restart
+# budget for a display that is two seconds away. This waits for the socket the
+# daemon's own connect needs, and gives up after 60 s so a box with no X still
+# ends the unit instead of hanging it in `activating`.
+# A box with DISPLAY unset (a packaged unit started by the user manager) falls
+# back to :0 rather than waiting 60 s for a display it was never told about.
+ExecStartPre=/bin/sh -c 'd="$${DISPLAY:-:0}"; d="$${d#:}"; d="$${d%%.*}"; i=0; until [ -S "/tmp/.X11-unix/X$${d}" ]; do i=$$((i+1)); if [ "$${i}" -ge 60 ]; then echo "pergola: no X display :$${d} after $${i}s" >&2; exit 1; fi; sleep 1; done'
 # `--replace` is the unit's half of "one daemon per display": if the socket
 # still answers, the old daemon is asked to stop over its own protocol, so it
 # saves the layout and returns the windows it parked. A plain start refuses
@@ -22,10 +33,12 @@ ExecStart=%h/.local/bin/pergola daemon --replace
 # a `stop` request), so a lost display is retried instead of silently ending.
 Restart=on-failure
 RestartSec=2
+# The ExecStartPre wait is bounded at 60 s and the daemon answers in ~1 s.
+TimeoutStartSec=90
 # It must not take over the session; it only talks to the running WM.
 Environment=DISPLAY=:0.0
 StandardOutput=journal
 StandardError=journal
 
 [Install]
-WantedBy=graphical-session.target
+WantedBy=default.target

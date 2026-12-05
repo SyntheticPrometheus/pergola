@@ -63,9 +63,9 @@ Two deliberate differences from the source install:
    Super+9` writes it for you.
 2. **The unit does not hard-code `DISPLAY=:0`.** The source unit does, because
    `install.sh` substitutes the display it ran on. A distro package cannot know
-   your display, so the packaged unit inherits `DISPLAY` from the graphical
-   session (`After=graphical-session.target`). Override it with a drop-in if you
-   need to:
+   your display, so the packaged unit inherits `DISPLAY` from the session and
+   falls back to `:0` when it is unset. Override it with a drop-in if you need
+   to:
 
    ```sh
    systemctl --user edit pergola.service

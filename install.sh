@@ -45,7 +45,8 @@ JSON
   echo "wrote $CONFIG_DIR/config.json"
 fi
 
-# systemd user unit (used by desktops that start graphical-session.target)
+# systemd user unit (anchored to default.target: it waits for X itself, so a
+# desktop that never reaches graphical-session.target cannot leave it dead)
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 mkdir -p "$UNIT_DIR"
 # One launcher per socket. A session with a systemd user manager gets the unit;
