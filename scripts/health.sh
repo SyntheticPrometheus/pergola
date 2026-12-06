@@ -305,6 +305,11 @@ if [ -x "$ROOT/scripts/aur-package-check.sh" ] && command -v makepkg >/dev/null 
    && [ -x "$ROOT/target/release/pergola" ]; then
   check "AUR package file list and session files" "\"$ROOT/scripts/aur-package-check.sh\""
 fi
+# `scripts/aur-publish.sh watch` decides from the Arch news feed whether a
+# session should wake to publish, and nothing else reads that parse: pin it.
+if [ -x "$ROOT/scripts/aur-publish-state.sh" ]; then
+  check "AUR watch signal (fixtures)" "\"$ROOT/scripts/aur-publish-state.sh\""
+fi
 
 # 6. optional regression suite ----------------------------------------------
 if [ "$E2E" -eq 1 ]; then

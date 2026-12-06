@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Publish packaging/aur/pergola-bin to the AUR — or say exactly what blocks it.
 #
-#   scripts/aur-publish.sh status   # registration, account, key, published package
+#   scripts/aur-publish.sh status   # registration page, account, key, published package
 #   scripts/aur-publish.sh verify   # PKGBUILD checksums + .SRCINFO match the release
-#   scripts/aur-publish.sh watch    # exit 1 only when publishing is possible and undone
+#   scripts/aur-publish.sh watch    # exit 1 only when an announcement says publishing is possible
+#   scripts/aur-publish.sh plan     # the ordered runbook from "no account" to a pushed package
 #   scripts/aur-publish.sh publish  # clone, copy, .SRCINFO, commit, push
 #
 # The AUR has no API for account creation: registration is a web form, and
-# while it is closed the site answers 503 on /account/register. `status` reads
-# that page so nobody has to remember which state the world is in (2026-12-05:
-# an Anubis proof-of-work was the reported blocker; the real page that day was
-# "New account registration is temporarily closed", HTTP 503 + retry-after).
+# while it is closed the site answers 503 on /account/register with "no manual
+# queue" and an explicit request not to retry that page. So `status` probes it
+# once (an on-demand question), and `watch` — which runs daily from the agenda —
+# reads the channel the page itself names instead: the Arch news feed, where
+# the reopening is announced (aur-general carries the same notice).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,7 +20,13 @@ SRC="$ROOT/packaging/aur/pergola-bin"
 PKG=pergola-bin
 AUR_URL="ssh://aur@aur.archlinux.org/$PKG.git"
 REGISTER="https://aur.archlinux.org/account/register"
-RPC="https://aur.archlinux.org/rpc/v5/info?arg[]=$PKG"
+# AUR_RPC and AUR_WATCH_NEWS exist so scripts/aur-publish-state.sh can pin the
+# two readings `watch` makes with fixtures instead of today's network.
+RPC="${AUR_RPC:-https://aur.archlinux.org/rpc/v5/info?arg[]=$PKG}"
+
+# AUR_USERNAME usually lives in ~/.config/aur/publish.env, so the one command
+# that publishes does not depend on which shell a session happens to have.
+[ -f "$HOME/.config/aur/publish.env" ] && . "$HOME/.config/aur/publish.env"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'aur-publish: %s\n' "$*" >&2; exit 1; }
@@ -62,14 +70,66 @@ status() {
 }
 
 # watch is the agenda's signal: exit 1 only when there is something a session
-# can do and it is not done yet. Closed registration and a published package
-# are both "nothing to do".
+# can do and it is not done yet. A published package is "nothing to do", and so
+# is a closed registration. AUR_WATCH_NEWS=<file> reads a saved feed instead of
+# the network, which is how tests/aur-publish-state.sh feeds it fixtures.
+news_signal() {
+  local src="${AUR_WATCH_NEWS:-}" rc=0
+  if [ -z "$src" ]; then
+    src=$(mktemp)
+    curl -sS --max-time 20 https://archlinux.org/feeds/news/ -o "$src" || rc=$?
+    if [ "$rc" != 0 ]; then rm -f "$src"; return 2; fi
+  fi
+  python3 - "$src" <<'PY'
+import re, sys, html
+feed = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+items = re.findall(r'<item>(.*?)</item>', feed, re.S)
+if not items:
+    sys.exit(2)
+for item in items:
+    text = html.unescape(re.sub(r'<[^>]+>', ' ', item))
+    text = re.sub(r'\s+', ' ', text)
+    if re.search(r'registration', text, re.I) and re.search(
+            r'\b(re-?open|resum|now open|accepting (new )?accounts|sign-?ups? (are|is) open)',
+            text, re.I):
+        print('announcement: ' + text.strip()[:300])
+        sys.exit(0)
+sys.exit(1)
+PY
+  rc=$?
+  [ -n "${AUR_WATCH_NEWS:-}" ] || rm -f "$src"
+  if [ "$rc" = 2 ]; then say "news: unreadable or empty"; return 2; fi
+  [ "$rc" = 0 ] || say "news: no registration announcement yet (register page not probed)"
+  return "$rc"
+}
+
 watch() {
   published && { say "$PKG is published"; return 0; }
   local rc=0
-  registration_state || rc=$?
-  [ "$rc" = 0 ] || return 0
-  die "registration is OPEN and $PKG is not published — run: scripts/aur-publish.sh publish"
+  news_signal || rc=$?
+  case "$rc" in
+    0) die "registration is announced OPEN and $PKG is not published — run: $0 plan, then $0 publish" ;;
+  esac
+  return 0
+}
+
+# plan is the missing half: what is left is an account, and the two steps that
+# need a person (a form and an email link) are the only ones a session cannot
+# do alone, so name them in order with the state of each dependency.
+plan() {
+  local user="${AUR_USERNAME:-}" pass_path="aur/aur.archlinux.org"
+  say "1. register:  https://aur.archlinux.org/account/register (Anubis proof-of-work behind the form)"
+  say "   username:  ${user:-<AUR_USERNAME unset>}   (AUR identity is the username, not an email)"
+  if command -v pass >/dev/null 2>&1 && pass show "$pass_path" >/dev/null 2>&1; then
+    say "   password:  pass $pass_path (generated; never in a repo, a log or a chat)"
+  else
+    say "   password:  absent — pi-secret new $pass_path --user <username> --url https://aur.archlinux.org"
+  fi
+  say "2. confirm the account from the AUR mail (bin/pi-mail inbox)"
+  say "3. account > SSH public key: $HOME/.ssh/id_ed25519_aur.pub"
+  say "4. export AUR_USERNAME=<username> in the shell that publishes"
+  say "5. $0 verify && $0 publish"
+  say "blocked today? $0 status"
 }
 
 verify() {
@@ -120,6 +180,7 @@ case "${1:-status}" in
   status)  status ;;
   verify)  verify ;;
   watch)   watch ;;
+  plan)    plan ;;
   publish) publish ;;
-  *) die "usage: $0 {status|verify|watch|publish}" ;;
+  *) die "usage: $0 {status|verify|watch|plan|publish}" ;;
 esac
